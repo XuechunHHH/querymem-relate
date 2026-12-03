@@ -46,6 +46,22 @@ uv run querymem --store /tmp/demo.rl impact R-LIKE-ILIKE
 - `impact` shows the blast radius. Four Chinook reports used the rule. Three of them now return wrong rows without it (`customers_last_name_g`, `artists_named_the`, `customers_city_search`), so a person or an agent knows exactly which reports to fix. `audio_media_types` still passes.
 - `check` no longer applies the quarantined rule.
 
+### Replace it with a rule that is right for every input
+
+SQLite `LIKE` folds ASCII letters only. So fold ASCII letters on both sides and compare case-sensitively. A proposal is a SQL template with `{placeholders}`, not code:
+
+```bash
+uv run querymem --store /tmp/demo.rl propose-rule R-LIKE-ASCII-FOLD --replaces R-LIKE-ILIKE \
+  --match "{x} LIKE {p}" \
+  --rewrite "translate({x}, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz') LIKE translate({p}, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')"
+uv run querymem --store /tmp/demo.rl impact R-LIKE-ILIKE
+```
+
+- The proposal is verified like the seed: on every test of the rule it replaces, the `'É'` counterexample included. A template for `LIKE` also covers `NOT LIKE`.
+- Once trusted, it deprecates the old rule (`DEPRECATED_BY`) and re-checks every query the old rule affected.
+- `impact` now shows each report's history: `PASS -> MISMATCH -> PASS` for the three that broke.
+- A wrong proposal, such as plain `{x} ILIKE {p}` again, is rejected and never applied.
+
 Nothing here is simulated. The counterexample is a real engine difference, and the conversions are the ones `eval` recorded.
 
 ## How it uses Relate
@@ -64,6 +80,8 @@ Nothing here is simulated. The counterexample is a real engine difference, and t
 (:Workload)-[:HAS]->(:Query)<-[:CONVERTS]-(:Conversion)
 (:Conversion)-[:USED]->(:Rule), (:Conversion)-[:HIT]->(:Trap|:Gate)
 (:Run)-[:VERIFIES]->(:Conversion), (:Conversion)-[:REVISES]->(:Conversion)
+(:Rule {origin: 'proposed', match_template, rewrite_template})
+(:Rule)-[:DEPRECATED_BY]->(:Rule)
 ```
 
 The blast radius is one traversal:

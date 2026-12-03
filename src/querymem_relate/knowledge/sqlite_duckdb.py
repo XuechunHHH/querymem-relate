@@ -41,9 +41,10 @@ RULES = [
         "R-LIKE-ILIKE",
         "SQLite LIKE ignores ASCII case. DuckDB LIKE is case-sensitive. Use ILIKE.",
         lambda n: isinstance(n, exp.Like),
-        lambda n: exp.ILike(this=n.this.copy(), expression=n.expression.copy()),
+        # sqlglot keeps NOT LIKE as Like(negate=True), so the negation must be carried over.
+        lambda n: exp.ILike(this=n.this.copy(), expression=n.expression.copy(), negate=n.args.get("negate")),
         [
-            Test("SELECT 'Abc' LIKE 'abc', 'a_c' LIKE 'A%'"),
+            Test("SELECT 'Abc' LIKE 'abc', 'a_c' LIKE 'A%', 'Abc' NOT LIKE 'abc', 'Abc' NOT LIKE 'x%'"),
             Test("SELECT name FROM t WHERE name LIKE 'al%'", "CREATE TABLE t(name TEXT); INSERT INTO t VALUES ('Alice'),('alan'),('Bob');"),
         ],
         warns=["T-ILIKE-UNICODE"],
