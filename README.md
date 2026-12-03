@@ -1,6 +1,6 @@
 # QueryMem on Relate
 
-**Proof-carrying memory for coding agents that migrate SQL.** On 60 real reports, plain `sqlglot.transpile` silently returns wrong rows for 12 and fails on 2. QueryMem fixes 11, explains the other 3, and breaks none. Every fix links to the engine runs that prove it. When a rule turns out wrong, one Cypher traversal finds every report that relied on it.
+**Proof-carrying memory for coding agents that migrate SQL.** On 60 real reports, plain `sqlglot.transpile` silently returns wrong rows for 13 and fails on 2. QueryMem fixes 10, explains the other 5, and breaks none. Every fix links to the engine runs that prove it. When a rule turns out wrong, one Cypher traversal finds every report that relied on it.
 
 [![ci](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-99%20passing-brightgreen) ![relate](https://img.shields.io/badge/Relate-1.5%20single%20file-blue) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
@@ -50,10 +50,12 @@ QueryMem runs every converted query on both real engines and compares the rows. 
 | Pair | Plain transpile: rows differ | Plain transpile: fails | QueryMem: fixed by a verified rule | fixed by typed conversion | explained by a trap | unexplained | broken |
 |---|---|---|---|---|---|---|---|
 | SQLite to DuckDB | 7 | 2 | 5 | 3 | 1 | 0 | 0 |
-| Postgres to DuckDB | 5 | 0 | 0 | 3 | 2 | 0 | 0 |
+| Postgres to DuckDB, Linux | 6 | 0 | 0 | 2 | 4 | 0 | 0 |
+| Postgres to DuckDB, macOS | 5 | 0 | 0 | 3 | 2 | 0 | 0 |
 
 - **Example.** Plain transpile keeps `LastName LIKE 'g%'` case-sensitive in DuckDB, which returns none of the 7 customers SQLite finds, from Girard to Gutiérrez. A verified rule rewrites it to `ILIKE`.
-- **"Explained" is checked by hand.** It means a confirmed trap fired on a query whose rows differ, which is a correlation, so each case was inspected. The two Postgres ones hold the same rows and differ only in order: en_US collation vs byte order.
+- **"Explained" is checked by hand.** It means a confirmed trap fired on a query whose rows differ, which is a correlation, so each case was inspected. Every explained Postgres query holds the same rows and differs only in order: en_US collation vs byte order.
+- **The platform matters for Postgres.** Postgres sorts text with the operating system's C library. glibc's en_US ignores punctuation and spaces, and macOS's does not, so on Linux two more reports sort differently ("R&B/Soul", "Sci Fi & Fantasy"). The headline uses Linux, the usual place Postgres runs, as measured in CI. The SQLite numbers are the same on both.
 - **Not tuned.** The queries were written once, before the first run. `uv run querymem eval workload/chinook` (add `--from postgres`) reproduces the table. Per-query SQL and results are in `workload/chinook/report.*.json`.
 
 ## When a rule turns out wrong
