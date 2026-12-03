@@ -1045,3 +1045,17 @@ def test_mcp_tools_return_the_cli_json():
     assert via_mcp.pop("exit_code") == code and via_mcp == via_cli
     assert asyncio.run(call("why", {"id": "R-LIKE-ILIKE"}))["status"] == "trusted"
     assert set(asyncio.run(call("results", {}))) == {"sqlite->duckdb", "postgres->duckdb"}
+
+
+
+def test_export_web_has_three_real_states(tmp_path):
+    from querymem_relate import export
+
+    before = graph.DEFAULT_STORE.read_bytes()
+    counts = export.write(tmp_path / "graph.json", graph.DEFAULT_STORE)
+    assert graph.DEFAULT_STORE.read_bytes() == before
+    assert list(counts) == ["committed", "after_audit", "after_replacement"]
+    assert counts["committed"]["nodes"] < counts["after_audit"]["nodes"] < counts["after_replacement"]["nodes"]
+    data = json.loads((tmp_path / "graph.json").read_text())
+    statuses = {r["id"]: r["status"] for r in data["snapshots"]["after_replacement"]["nodes"]["Rule"]}
+    assert (statuses["R-LIKE-ILIKE"], statuses["R-LIKE-ASCII-FOLD"]) == ("deprecated", "trusted")
