@@ -29,7 +29,8 @@ def _postgres_float(node: exp.Expression) -> bool:
     if isinstance(node, exp.Cast):
         return node.to.this in FLOAT_TYPES
     declared = node.meta.get("declared_type") if isinstance(node, exp.Column) else None
-    return declared is not None and exp.DataType.build(declared, dialect="postgres").this in FLOAT_TYPES
+    # udt=True: a domain or other user-defined type builds as USERDEFINED instead of raising.
+    return declared is not None and exp.DataType.build(declared, dialect="postgres", udt=True).this in FLOAT_TYPES
 
 
 RULES = [

@@ -15,7 +15,9 @@ normalize_value folds representation differences away and only semantic differen
 - Loose mode (the default, for SQLite, which has no bool, date, or blob types): bool folds into
   numbers, a midnight timestamp equals its date, and bytes equal their UTF-8 text.
 - Strict mode (`strict=True`, for pairs where both engines have those types): bool, date,
-  timestamp, and bytes stay distinct, so a conversion that changes the result type is caught.
+  timestamp, time, interval, uuid, bytes, lists, and dicts (DuckDB structs and maps) stay distinct
+  from each other and from text, so a conversion that changes the result type is caught. Both
+  drivers load an interval as a timedelta, which counts a month as 30 days.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ import datetime
 import decimal
 import json
 import math
+import uuid
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -45,6 +48,10 @@ class StatementTimeout(Exception):
 
 class ResourceLimit(Exception):
     """Checked SQL hit a statement-count or result-size limit."""
+
+
+class RowLimit(ResourceLimit):
+    """The last statement returned more rows than the cap."""
 
 
 LIMIT_ERRORS = (StatementTimeout, ResourceLimit)
@@ -115,7 +122,7 @@ def _json_canon(v: Any) -> Any:
 
 @dataclass(frozen=True)
 class Tagged:
-    """A value whose type must match too: JSON always, and bool, date, timestamp, bytes in strict mode."""
+    """A value whose type must match too: JSON always, and the strict-mode types otherwise."""
 
     kind: str
     value: Any
@@ -137,7 +144,8 @@ def normalize_value(v: Any, strict: bool = False) -> Any:
         d = decimal.Decimal(v)
         return _nonfinite(d) or _canon(d)
     if isinstance(v, (dict, list)):
-        return json.dumps(_json_canon(v), sort_keys=True, separators=(",", ":"), default=str)
+        text = json.dumps(_json_canon(v), sort_keys=True, separators=(",", ":"), default=str)
+        return Tagged(type(v).__name__, text) if strict else text
     if isinstance(v, datetime.datetime):
         s = v.isoformat(sep=" ")
         if strict:
@@ -153,6 +161,8 @@ def normalize_value(v: Any, strict: bool = False) -> Any:
             return v.decode("utf-8")
         except UnicodeDecodeError:
             return v
+    if strict and isinstance(v, (datetime.time, datetime.timedelta, uuid.UUID)):
+        return Tagged(type(v).__name__, str(v))
     return str(v)
 
 
@@ -262,6 +272,9 @@ def differential_check(
         return DiffResult(SOURCE_ERROR, source=str(e), limited=isinstance(e, LIMIT_ERRORS))
     try:
         tgt = target_exec(target_sql)
+    except RowLimit as e:
+        # The source fit under the row cap and the target did not, so the row counts differ.
+        return DiffResult(MISMATCH, source=src, target=str(e))
     except Exception as e:  # noqa: BLE001
         return DiffResult(TARGET_ERROR, source=src, target=str(e), limited=isinstance(e, LIMIT_ERRORS))
     if execute_only:

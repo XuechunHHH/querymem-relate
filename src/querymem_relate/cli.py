@@ -1,7 +1,7 @@
 """`querymem seed | check | why`. Every command prints one JSON object, so agents can parse it.
 
 Exit codes: 0 ok; 1 the query is blocked, the engines disagree, or the query could not be verified;
-2 bad input or an engine that cannot run.
+2 bad input or an engine that cannot run; 130 interrupted (Ctrl-C).
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import sqlglot
 from querymem_relate import engines, graph
 from querymem_relate.convert import convert, parse
 from querymem_relate.differential import (
+    MISMATCH,
     PASS,
     SOURCE_ERROR,
     TARGET_ERROR,
@@ -29,6 +30,7 @@ from querymem_relate.knowledge import pair as find_pair
 from querymem_relate.seed import SeedIncomplete, seed, unavailable_pairs
 
 MAX_ROWS = 20  # rows of each result shown in output, to keep it small for agent context
+WHY_NEXT = "Run `querymem why <id>` to see the tests and runs behind any rule, trap, or gate."
 MISSING_RELATION = re.compile(r'relation "[^"]+" does not exist|no such table|Table with name \S+ does not exist', re.IGNORECASE)
 
 
@@ -44,7 +46,7 @@ def _error(code: str, message: str, fix: str) -> int:
 def cmd_seed(args) -> int:
     missing = unavailable_pairs()
     if missing and not args.allow_partial:
-        engines_missing = sorted({e for name in missing for e in name.split("->") if not engines.available(e)})
+        engines_missing = sorted({e for name in missing for e in (PAIRS[name].source, PAIRS[name].target) if not engines.available(e)})
         return _error(
             "SEED_INCOMPLETE",
             f"The {', '.join(engines_missing)} engine is not installed, so seeding would drop the "
@@ -111,7 +113,9 @@ def cmd_check(args) -> int:
 
     try:
         with engines.executors(pair.source, pair.target, setup) as (src, tgt):
-            diff = differential_check(src, tgt, args.sql, conv.target_sql, order_keys=conv.order_keys, strict=pair.strict_types)
+            diff = differential_check(
+                src, tgt, args.sql, conv.target_sql, order_keys=conv.order_keys, strict=pair.strict_types, execute_only=conv.dml
+            )
     except engines.EngineError as e:
         return _error("ENGINE_START_FAILED", str(e), e.fix)
     except engines.SetupError as e:
@@ -127,28 +131,41 @@ def cmd_check(args) -> int:
     except Exception as e:  # noqa: BLE001 - keep the JSON contract for anything an engine raises
         return _error("ENGINE_ERROR", engines.sanitize(e), "Report this with the query and setup that caused it.")
 
-    verification = {
-        "verdict": diff.verdict,
-        "ordered": conv.order_keys is not None,
-        "order_checked": conv.order_keys is not None,
-    }
+    src_name, tgt_name = engines.DISPLAY[pair.source], engines.DISPLAY[pair.target]
+    verification = {"verdict": diff.verdict, "ordered": conv.order_keys is not None}
+    again = "then run `querymem check` again."
+    todo = ""  # on unverified: what to change so that the next check can compare results
     if diff.limited and diff.verdict != SOURCE_ERROR:
         verification["error"] = engines.sanitize(diff.target)
-        verification["note"] = f"{engines.DISPLAY[pair.target]} hit a time or size limit, so the results were not compared."
+        verification["note"] = f"{tgt_name} hit a time or size limit, so the results were not compared."
+        todo = f"Make the query return fewer rows or smaller values, or do less work, {again}"
     elif diff.verdict == SOURCE_ERROR:
         verification["error"] = engines.sanitize(diff.source)
         if MISSING_RELATION.search(str(diff.source)):
             verification["note"] = "The query reads a table that does not exist. Pass --setup with the tables it reads."
+            todo = f"Pass --setup with the CREATE TABLE and INSERT statements the query reads, {again}"
         else:
-            verification["note"] = f"The query failed on {pair.source}, so the conversion could not be verified."
+            verification["note"] = f"The query failed on {src_name}, so the conversion could not be verified."
+            todo = f"Fix the query so it runs on {src_name}, {again}"
     else:
         for side in ("source", "target"):
             val = getattr(diff, side)
             verification[side] = val[:MAX_ROWS] if isinstance(val, list) else engines.sanitize(val)
+        if diff.verdict == MISMATCH and isinstance(diff.target, str):
+            verification["note"] = (
+                f"{tgt_name} returned more than {engines.MAX_RESULT_ROWS} rows and {src_name} returned "
+                f"{len(diff.source)}, so the row counts differ."
+            )
+        elif conv.dml and diff.verdict == PASS:
+            verification["note"] = (
+                f"The last statement changes rows without RETURNING. {src_name} returns no rows for it and "
+                f"{tgt_name} returns a row count, so there are no results to compare."
+            )
+            todo = f"End the query with a SELECT that reads the changed rows, {again}"
 
     if gates:
         verdict = "block"
-    elif diff.verdict == SOURCE_ERROR or diff.limited:
+    elif diff.verdict == SOURCE_ERROR or diff.limited or (conv.dml and diff.verdict == PASS):
         verdict = "unverified"  # nothing was compared, so this is neither a pass nor a mismatch
     elif diff.verdict != PASS:
         verdict = "mismatch"
@@ -168,7 +185,7 @@ def cmd_check(args) -> int:
         "traps": [{"id": i, **ev[i]} for i in traps],
         "gates": [{"id": i, **ev[i]} for i in gates],
         "verification": verification,
-        "next": "Run `querymem why <id>` to see the tests and runs behind any rule, trap, or gate.",
+        "next": todo if verdict == "unverified" and todo else WHY_NEXT,
     }
     return _emit(result, 1 if verdict in ("block", "mismatch", "unverified") else 0)
 

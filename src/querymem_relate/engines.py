@@ -2,17 +2,18 @@
 
 `ENGINES` maps each engine name to its sqlglot dialect and how to connect. sqlite and duckdb run
 in-process with fresh in-memory databases per check. postgres comes from pgserver: one PostgreSQL
-16 child process per Python process, deleted at exit. On macOS and Linux it listens on a Unix
-socket only. On Windows pgserver uses a local 127.0.0.1 port with trust auth (see the README).
-Set PG_DSN to use another Postgres.
+16 child process per Python process, deleted at exit. It listens on a Unix socket only. Windows is
+refused, because pgserver uses a 127.0.0.1 port with trust auth there.
 
 User SQL is untrusted: it may come from an agent that copied it from anywhere. So every engine runs
 it with the least privilege that still lets a check work, and every statement has a client-side
 deadline that the SQL cannot turn off:
-- postgres: a NOSUPERUSER role without CREATE on the database, in a schema the admin creates for
-  the check and drops afterwards. A superuser could run shell commands with COPY ... TO PROGRAM.
-- duckdb: external access off, memory and threads capped, and the configuration locked.
-- sqlite: ATTACH denied, so no file writes.
+- postgres: a fresh NOSUPERUSER role per check, without CREATE on the database, in a schema the
+  admin creates for it. Both are dropped afterwards. A superuser could run shell commands with
+  COPY ... TO PROGRAM.
+- duckdb: external access off, memory and threads capped, its directories private, and the
+  configuration locked.
+- sqlite: ATTACH denied, so no file writes, and strings and blobs capped in size.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ import tempfile
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterator
@@ -39,7 +40,7 @@ import duckdb
 import sqlglot
 from sqlglot.tokens import TokenType
 
-from querymem_relate.differential import JsonText, ResourceLimit, StatementTimeout  # noqa: F401 - re-exported
+from querymem_relate.differential import JsonText, ResourceLimit, RowLimit, StatementTimeout  # noqa: F401 - re-exported
 
 Executor = Callable[[str], list[tuple]]
 
@@ -49,19 +50,14 @@ CHECK_TIMEOUT_S = 30.0
 MAX_STATEMENTS = 1000
 MAX_RESULT_ROWS = 100_000
 MAX_RESULT_BYTES = 64 * 1024 * 1024
-FETCH_BATCH = 1000
 
 PG_LOCALE = "en_US.UTF-8"
-PG_ROLE = "qm_runner"
 DUCKDB_SETTINGS = {
     "enable_external_access": False,
     "memory_limit": "2GB",
     "threads": 4,
     "max_temp_directory_size": "1GB",
 }
-# A PG_DSN role that can reach any of these, directly or through membership, can run programs or
-# touch server files.
-PG_DANGEROUS_ROLES = ("pg_execute_server_program", "pg_read_server_files", "pg_write_server_files")
 DISPLAY = {"sqlite": "SQLite", "postgres": "PostgreSQL", "duckdb": "DuckDB"}
 
 
@@ -109,6 +105,7 @@ def split(sql: str, dialect: str) -> list[str]:
 
 def _sqlite_connect():
     conn = sqlite3.connect(":memory:")
+    conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_RESULT_BYTES)  # one string or blob, at creation
     conn.set_authorizer(lambda action, *_: sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_ATTACH else sqlite3.SQLITE_OK)
     return conn
 
@@ -116,79 +113,71 @@ def _sqlite_connect():
 # ---- postgres -----------------------------------------------------------------------------------
 
 _pg_server = None
-_pg_admin_dsn: str | None = None  # pgserver only: the superuser, used to create and drop check schemas
-_pg_dsn_cache: str | None = None  # the DSN checked SQL runs as
+_pg_admin_dsn: str | None = None  # pgserver's superuser on the check database
 _pg_checks = itertools.count()
 
 
 def _pg_available() -> bool:
-    if os.environ.get("PG_DSN"):
-        return importlib.util.find_spec("psycopg") is not None
     return importlib.util.find_spec("pgserver") is not None and importlib.util.find_spec("psycopg") is not None
 
 
 def _pg_install_hint() -> str:
-    if os.environ.get("PG_DSN"):
-        return "PG_DSN needs the Postgres driver. Run `uv sync --extra postgres`."
     if sys.platform == "linux" and os.uname().machine == "aarch64":
-        return "pgserver has no Linux aarch64 build. Set PG_DSN to a disposable Postgres."
+        return "pgserver has no Linux aarch64 build. Run the Postgres pair on macOS or Linux x86_64."
     if sys.version_info >= (3, 13):
-        return "pgserver needs Python 3.12 or earlier. Use the pinned 3.12 (`uv python pin 3.12`), or set PG_DSN."
-    return "Run `uv sync --extra postgres`, or set PG_DSN."
+        return "pgserver needs Python 3.12 or earlier. Use the pinned 3.12 (`uv python pin 3.12`)."
+    return "Run `uv sync --extra postgres`."
+
+
+_interrupted = threading.Event()
+_interrupt_running: Callable[[], None] | None = None  # stops the DuckDB statement that is running
+
+
+def _on_sigint(_signum, _frame) -> None:
+    """Ctrl-C. DuckDB runs this handler in the middle of a query and then drops the
+    KeyboardInterrupt, and SQLite turns it into an "interrupted" error, so a check would report an
+    engine error. Record it and stop the statement, so `_execute` raises KeyboardInterrupt."""
+    _interrupted.set()
+    if _interrupt_running is not None:
+        _interrupt_running()
+    raise KeyboardInterrupt
 
 
 def install_signal_handlers() -> None:
-    """atexit cleanup (pgserver's server, DuckDB spill directories) does not run when SIGTERM or
-    SIGHUP kills the process. Turn both into a normal exit so it does."""
+    """atexit cleanup (pgserver's server, DuckDB directories) does not run when SIGTERM or SIGHUP
+    kills the process. Turn both into a normal exit so it does. Ctrl-C also stops the running
+    statement."""
+    if threading.current_thread() is not threading.main_thread():
+        return
     for sig, code in ((getattr(signal, "SIGTERM", None), 143), (getattr(signal, "SIGHUP", None), 129)):
         if sig is not None and signal.getsignal(sig) is signal.SIG_DFL:
             signal.signal(sig, lambda *_, code=code: sys.exit(code))
+    if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+        signal.signal(signal.SIGINT, _on_sigint)
 
 
-def _check_dsn_role(conn) -> None:
-    """Refuse a role that is, or can SET ROLE to, a superuser, a CREATEROLE or BYPASSRLS role, or a
-    role that runs programs or touches server files. Checked SQL can run SET ROLE itself."""
-    held = [r[0] for r in conn.execute(
-        "SELECT r.rolname FROM pg_roles r "
-        "WHERE (r.rolsuper OR r.rolcreaterole OR r.rolbypassrls OR r.rolname = ANY(%s)) "
-        "AND pg_has_role(current_user, r.oid, 'MEMBER') ORDER BY 1",
-        (list(PG_DANGEROUS_ROLES),),
-    ).fetchall()]
-    if held:
-        raise EngineError(
-            f"PG_DSN's role can act as {', '.join(held)}, which lets checked SQL run programs or reach server files.",
-            "Point PG_DSN at a disposable database with a plain role that has only CONNECT and CREATE on it.",
-        )
+def _pg_admin() -> str:
+    """Start pgserver once per process and return the superuser DSN for the check database.
 
-
-def _pg_dsn() -> str:
-    """DSN that checked SQL runs as.
-
-    With pgserver: initdb takes its locale from the machine (en_US on a laptop, C on a CI runner),
-    so checks use a database created with a fixed locale, as a NOSUPERUSER role.
+    initdb takes its locale from the machine (en_US on a laptop, C on a CI runner), so checks use a
+    database created with a fixed locale. Checked SQL never runs as this user.
     """
-    global _pg_server, _pg_admin_dsn, _pg_dsn_cache
-    if _pg_dsn_cache is not None:
-        return _pg_dsn_cache
-    import psycopg
-    from psycopg.conninfo import make_conninfo
-
-    if os.environ.get("PG_DSN"):
-        dsn = os.environ["PG_DSN"]
-        try:
-            with psycopg.connect(dsn, autocommit=True) as c:
-                _check_dsn_role(c)
-        except psycopg.Error as e:
-            raise EngineError(f"Cannot connect with PG_DSN: {sanitize(e)}", "Check PG_DSN.") from None
-        _pg_dsn_cache = dsn
-        return dsn
-
+    global _pg_server, _pg_admin_dsn
+    if _pg_admin_dsn is not None:
+        return _pg_admin_dsn
+    if sys.platform == "win32":
+        raise EngineError(
+            "pgserver on Windows listens on 127.0.0.1 with trust auth, so any local process could connect as its superuser.",
+            "Run the Postgres pair on macOS or Linux, for example in WSL.",
+        )
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         raise EngineError(
             "pgserver changes the host when run as root (it adds a system user and opens directory permissions).",
-            "Run as a normal user, or set PG_DSN.",
+            "Run as a normal user.",
         )
     import pgserver
+    import psycopg
+    from psycopg.conninfo import make_conninfo
 
     install_signal_handlers()
     try:
@@ -196,48 +185,49 @@ def _pg_dsn() -> str:
         admin_uri = _pg_server.get_uri()
         with psycopg.connect(admin_uri, autocommit=True) as admin:
             admin.execute(f"CREATE DATABASE querymem TEMPLATE template0 LOCALE '{PG_LOCALE}'")
-            admin.execute(f"CREATE ROLE {PG_ROLE} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE")
-            admin.execute(f"GRANT CONNECT ON DATABASE querymem TO {PG_ROLE}")
-        _pg_admin_dsn = make_conninfo(admin_uri, dbname="querymem")
-        with psycopg.connect(_pg_admin_dsn, autocommit=True) as admin:
+        dsn = make_conninfo(admin_uri, dbname="querymem")
+        with psycopg.connect(dsn, autocommit=True) as admin:
             admin.execute("REVOKE ALL ON SCHEMA public FROM PUBLIC")
     except psycopg.errors.WrongObjectType as e:
         raise EngineError(
             f"Postgres could not create a database with locale {PG_LOCALE}: {sanitize(e)}",
-            f"Install the {PG_LOCALE} locale (for example `locale-gen {PG_LOCALE}`), or set PG_DSN.",
+            f"Install the {PG_LOCALE} locale (for example `locale-gen {PG_LOCALE}`).",
         ) from None
     except Exception as e:  # noqa: BLE001 - any start failure becomes an engine error
-        raise EngineError(f"Postgres did not start: {sanitize(e)}", "Set PG_DSN to a disposable Postgres.") from None
-    _pg_dsn_cache = make_conninfo(admin_uri, dbname="querymem", user=PG_ROLE)
-    return _pg_dsn_cache
+        raise EngineError(
+            f"Postgres did not start: {sanitize(e)}",
+            "Check that the temp directory is writable, then reinstall the extra with `uv sync --reinstall --extra postgres`.",
+        ) from None
+    _pg_admin_dsn = dsn
+    return dsn
 
 
 @contextmanager
 def _pg_session() -> Iterator:
+    """A fresh role and schema per check. A role setting (ALTER ROLE ... SET), a password, or a
+    large object that checked SQL creates is dropped with the role, and no other check, even one
+    running at the same time, can read this schema."""
+    admin_dsn = _pg_admin()
     import psycopg
+    from psycopg.conninfo import make_conninfo
 
-    dsn = _pg_dsn()
-    # A random suffix, so a reused pid on a shared PG_DSN database never collides.
-    schema = f"qm_{uuid.uuid4().hex[:12]}_{next(_pg_checks)}"
+    name = f"qm_{uuid.uuid4().hex[:12]}_{next(_pg_checks)}"
+    conn = None
     try:
-        if _pg_admin_dsn:  # pgserver: the admin owns schema creation, so the role needs no CREATE
-            with psycopg.connect(_pg_admin_dsn, autocommit=True) as admin:
-                admin.execute(f"CREATE SCHEMA {schema} AUTHORIZATION {PG_ROLE}")
-        conn = psycopg.connect(dsn, autocommit=True)
+        with psycopg.connect(admin_dsn, autocommit=True) as admin:
+            admin.execute(f"CREATE ROLE {name} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE")
+            admin.execute(f"CREATE SCHEMA {name} AUTHORIZATION {name}")
+        conn = psycopg.connect(make_conninfo(admin_dsn, user=name), autocommit=True)
         _load_json_as_text(conn)
         _load_intervals_like_duckdb(conn)
-        if not _pg_admin_dsn:
-            conn.execute(f"CREATE SCHEMA {schema}")
-        conn.execute(f"SET search_path TO {schema}")
+        conn.execute(f"SET search_path TO {name}")
     except psycopg.Error as e:
-        raise EngineError(
-            f"Cannot open a Postgres check session: {sanitize(e)}",
-            "With PG_DSN, grant the role CONNECT and CREATE on the database.",
-        ) from None
+        _pg_cleanup(conn, name)
+        raise EngineError(f"Cannot open a Postgres check session: {sanitize(e)}", "Run the command again.") from None
     try:
         yield conn
     finally:
-        _pg_cleanup(conn, schema)
+        _pg_cleanup(conn, name)
 
 
 def _load_json_as_text(conn) -> None:
@@ -282,27 +272,26 @@ def _load_intervals_like_duckdb(conn) -> None:
     conn.adapters.register_loader("interval", _IntervalLoader)
 
 
-def _pg_cleanup(conn, schema: str) -> None:
-    """Checked SQL may leave a transaction open or aborted, so roll it back before dropping."""
+def _pg_cleanup(conn, name: str) -> None:
+    """Drop the check's schema and role. Checked SQL may leave a transaction open or aborted, so
+    roll it back first."""
     import psycopg
 
-    try:
-        # autocommit connection: an explicit BEGIN in checked SQL is only visible to the server, so
-        # issue ROLLBACK directly. Outside a transaction it is a harmless warning.
-        conn.execute("ROLLBACK")
-    except psycopg.Error:
-        pass
-    try:
-        if _pg_admin_dsn:
-            conn.close()
-            with psycopg.connect(_pg_admin_dsn, autocommit=True) as admin:
-                admin.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
-        else:
-            conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
-    except psycopg.Error:
-        pass  # ponytail: a schema that cannot be dropped stays until the server exits
-    finally:
+    if conn is not None:
+        try:
+            # autocommit connection: an explicit BEGIN in checked SQL is only visible to the server,
+            # so issue ROLLBACK directly. Outside a transaction it is a harmless warning.
+            conn.execute("ROLLBACK")
+        except psycopg.Error:
+            pass
         conn.close()
+    try:
+        with psycopg.connect(_pg_admin_dsn, autocommit=True) as admin:
+            admin.execute(f"DROP SCHEMA IF EXISTS {name} CASCADE")
+            admin.execute(f"DROP OWNED BY {name}")  # large objects, and anything else it owns
+            admin.execute(f"DROP ROLE {name}")
+    except psycopg.Error:
+        pass  # ponytail: a schema or role that cannot be dropped stays until the server exits
 
 
 # ---- registry -----------------------------------------------------------------------------------
@@ -327,18 +316,37 @@ def _closing(factory) -> Iterator:
         conn.close()
 
 
+_duckdb_dirs: set[str] = set()
+
+
+@atexit.register
+def _remove_duckdb_dirs() -> None:
+    for path in list(_duckdb_dirs):
+        shutil.rmtree(path, ignore_errors=True)
+
+
 @contextmanager
 def _duckdb_session() -> Iterator:
-    """DuckDB spills to `temp_directory`, which defaults to `.tmp` in the caller's directory. Give
-    each connection a private, size-capped one, removed on close and at exit."""
-    spill = tempfile.mkdtemp(prefix="querymem-duckdb-")
-    atexit.register(shutil.rmtree, spill, True)
-    conn = duckdb.connect(config={**DUCKDB_SETTINGS, "temp_directory": spill, "lock_configuration": True})
+    """DuckDB writes spill files to `temp_directory` (default `.tmp` in the caller's directory),
+    persistent secrets to `secret_directory`, and extensions to `extension_directory` (both under
+    ~/.duckdb by default). Point all three into one private directory per connection, with spill
+    size capped, removed on close and at exit."""
+    path = tempfile.mkdtemp(prefix="querymem-duckdb-")
+    _duckdb_dirs.add(path)
+    config = {
+        **DUCKDB_SETTINGS,
+        "temp_directory": path,
+        "secret_directory": os.path.join(path, "secrets"),
+        "extension_directory": os.path.join(path, "extensions"),
+        "lock_configuration": True,
+    }
+    conn = duckdb.connect(config=config)
     try:
         yield conn
     finally:
         conn.close()
-        shutil.rmtree(spill, ignore_errors=True)
+        shutil.rmtree(path, ignore_errors=True)
+        _duckdb_dirs.discard(path)
 
 
 ENGINES: dict[str, Engine] = {
@@ -391,33 +399,68 @@ class Budget:
         return min(STATEMENT_TIMEOUT_S, remaining)
 
 
-def _size(row: tuple) -> int:
-    return sum(len(c) if isinstance(c, (str, bytes)) else 16 for c in row)
+def _cell_size(c: object) -> int:
+    if isinstance(c, (str, bytes)):
+        return len(c)
+    if isinstance(c, (list, tuple)):
+        return 16 + sum(_cell_size(x) for x in c)
+    if isinstance(c, dict):
+        return 16 + sum(_cell_size(k) + _cell_size(v) for k, v in c.items())
+    return 16
 
 
-def _fetch_capped(cur) -> list[tuple]:
-    """Fetch in batches and stop at the row and byte caps. psycopg buffers a whole result on the
-    client before the first fetch, so for Postgres this bounds what is kept and compared, not what
-    the driver received."""
-    rows: list[tuple] = []
+def _rows(conn, stmt: str, dialect: str) -> Iterator[tuple]:
+    """The statement's rows, one at a time, so the caps fire before a large result is held. JSON
+    values come back as JsonText on both DuckDB and Postgres, so they compare as JSON and stay
+    distinct from NULL and text."""
+    if dialect == "postgres":
+        import psycopg
+
+        cur = conn.cursor()
+        try:
+            # Single-row mode. A plain execute() reads the whole result into memory first.
+            yield from cur.stream(stmt)
+        except psycopg.ProgrammingError as e:
+            if "didn't produce a result" not in str(e):  # raised for a statement without rows
+                raise
+        return
+    cur = conn.execute(stmt)
+    if not cur.description:
+        return
+    json_cols = {i for i, d in enumerate(cur.description) if str(d[1]) == "JSON"} if dialect == "duckdb" else set()
+    while (row := cur.fetchone()) is not None:
+        if json_cols:
+            row = tuple(JsonText(v) if i in json_cols and isinstance(v, str) else v for i, v in enumerate(row))
+        yield row
+
+
+def _fetch_capped(rows: Iterator[tuple], last: bool) -> list[tuple]:
+    """Stop at the row and byte caps, checked after every row. Going over the row cap on the last
+    statement raises RowLimit, which a comparison can still use: the row counts differ."""
+    out: list[tuple] = []
     size = 0
-    while batch := cur.fetchmany(FETCH_BATCH):
-        rows.extend(batch)
-        size += sum(_size(r) for r in batch)
-        if len(rows) > MAX_RESULT_ROWS or size > MAX_RESULT_BYTES:
-            raise ResourceLimit(f"result larger than {MAX_RESULT_ROWS} rows or {MAX_RESULT_BYTES // 2**20} MB")
-    return rows
+    for row in rows:
+        out.append(row)
+        size += sum(_cell_size(c) for c in row)
+        if len(out) > MAX_RESULT_ROWS:
+            raise (RowLimit if last else ResourceLimit)(f"result larger than {MAX_RESULT_ROWS} rows")
+        if size > MAX_RESULT_BYTES:
+            raise ResourceLimit(f"result larger than {MAX_RESULT_BYTES // 2**20} MB")
+    return out
 
 
-def _execute(conn, stmt: str, dialect: str, budget: Budget):
+def _execute(conn, stmt: str, dialect: str, budget: Budget, last: bool = False) -> list[tuple]:
     """Run one statement with a deadline the SQL cannot change. sqlite checks it from a progress
     handler. duckdb and postgres are cancelled from a timer thread."""
+    global _interrupt_running
     limit = budget.next_timeout()
     timed_out = threading.Event()
     if dialect == "sqlite":
         deadline = time.monotonic() + limit
 
         def over() -> int:
+            if _interrupted.is_set():
+                return 1
             if time.monotonic() > deadline:
                 timed_out.set()
                 return 1
@@ -435,16 +478,21 @@ def _execute(conn, stmt: str, dialect: str, budget: Budget):
         timer = threading.Timer(limit, fire)
         timer.daemon = True
         timer.start()
+        if dialect == "duckdb":
+            _interrupt_running = conn.interrupt
     try:
-        cur = conn.execute(stmt)
-        return cur, (_fetch_capped(cur) if cur.description else [])
+        with closing(_rows(conn, stmt, dialect)) as rows:
+            return _fetch_capped(rows, last)
     except ResourceLimit:
         raise
     except Exception:
+        if _interrupted.is_set():
+            raise KeyboardInterrupt from None
         if timed_out.is_set():
             raise StatementTimeout(f"statement timed out after {limit:g} s") from None
         raise
     finally:
+        _interrupt_running = None
         if timer:
             timer.cancel()
         if dialect == "sqlite":
@@ -452,15 +500,11 @@ def _execute(conn, stmt: str, dialect: str, budget: Budget):
 
 
 def _run(conn, sql: str, dialect: str, budget: Budget) -> list[tuple]:
-    """Run each statement and return the rows of the last one. JSON values come back as JsonText
-    on both DuckDB and Postgres, so they compare as JSON and stay distinct from NULL and text."""
+    """Run each statement and return the rows of the last one."""
+    statements = split(sql, dialect)
     rows: list[tuple] = []
-    for stmt in split(sql, dialect):
-        cur, rows = _execute(conn, stmt, dialect, budget)
-        if dialect == "duckdb" and cur.description:
-            json_cols = {i for i, d in enumerate(cur.description) if str(d[1]) == "JSON"}
-            if json_cols:
-                rows = [tuple(JsonText(v) if i in json_cols and isinstance(v, str) else v for i, v in enumerate(r)) for r in rows]
+    for i, stmt in enumerate(statements):
+        rows = _execute(conn, stmt, dialect, budget, last=i == len(statements) - 1)
     return rows
 
 
@@ -474,6 +518,7 @@ def executors(source: str, target: str, setup: str = "", check_timeout: float | 
     """
     src_engine, tgt_engine = ENGINES[source], ENGINES[target]
     budget = Budget.new(check_timeout)  # an eval session passes a budget sized for all its queries
+    _interrupted.clear()
     with src_engine.session() as s, tgt_engine.session() as t:
         if setup.strip():
             try:

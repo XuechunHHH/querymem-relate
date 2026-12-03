@@ -90,23 +90,32 @@ uv run querymem check "SELECT customer, qty / boxes, CAST(price AS INTEGER) FROM
 `check` prints one JSON object with these fields:
 
 - `pair`: the dialect pair, for example `sqlite->duckdb`.
-- `verdict`: one of `safe`, `rewrite`, `warn`, `mismatch`, `block`, or `unverified` (the query failed on the source engine).
+- `verdict`: one of `safe`, `rewrite`, `warn`, `mismatch`, `block`, or `unverified`. `unverified` means nothing was compared: the query failed on the source engine, a check hit a limit, or the last statement changes rows without RETURNING.
 - `target_sql`: the DuckDB SQL. `plain_sqlglot_sql` is the plain transpile, for comparison.
 - `rules`, `traps`, `gates`: every item that applied, with its run counts.
-- `verification`: the raw comparison (`verdict` is `PASS`, `MISMATCH`, `SOURCE_ERROR`, or `TARGET_ERROR`) and the rows both engines returned. On `unverified` it has `error` and `note` instead of rows. `ordered` is true when the query has a top-level ORDER BY. `order_checked` is true when the sort columns are in the result, so their order was compared too. Tied rows may come back in any order.
-- `next`: the follow-up command.
+- `verification`: the raw comparison. `verdict` is `PASS`, `MISMATCH`, `SOURCE_ERROR`, or `TARGET_ERROR`. `source` and `target` hold the rows each engine returned. On `TARGET_ERROR`, `target` holds the DuckDB error message instead. On `unverified`, `error` and `note` replace the rows. `ordered` is true when the query has a top-level ORDER BY. Then the sort columns must come back in the same sequence, and tied rows may come back in any order. When the sort columns are not in the result, whole rows must come back in the same sequence.
+- `next`: the follow-up step. On `unverified` it says what to change so that the next check can compare results.
 
-It exits with 1 on `block`, `mismatch`, or `unverified`, and with 2 on bad input or an engine that cannot run. Errors after argument parsing are JSON too: `{"error": {"code", "message", "fix"}}`.
+Exit codes:
+
+- 0 on `safe`, `rewrite`, or `warn`.
+- 1 on `block`, `mismatch`, or `unverified`.
+- 2 on bad input or an engine that cannot run.
+- 130 when Ctrl-C stops the command. The output is the `INTERRUPTED` error.
+
+Errors after argument parsing are JSON too: `{"error": {"code", "message", "fix"}}`.
 
 Limits for checked SQL, on every engine, that the SQL cannot turn off:
 
 - **Time.** 10 seconds per statement, and 30 seconds for the whole check (setup plus query, both engines).
 - **Statements.** At most 1,000 per check.
-- **Result size.** At most 100,000 rows or 64 MB per result.
+- **Result size.** At most 100,000 rows or 64 MB per result. Rows are read one at a time, and the caps are checked after each row. SQLite also caps each string or blob at 64 MB.
 
-A check that hits a limit is `unverified`, with the reason.
+A check that hits a limit is `unverified`, with the reason. One case is still a `mismatch`: DuckDB goes over the row cap while the source result fits, so the row counts differ.
 
-Results compare by value. Two engines never return identical Python values, so representation differences are folded, for example `1.0` vs `1.000`, or reordered JSON keys. For Postgres to DuckDB, bool, date, timestamp, and bytes must also keep their type, since both engines have those types. JSON values compare as JSON, so JSON `null` is not SQL NULL.
+Results compare by value. Two engines never return identical Python values, so representation differences are folded, for example `1.0` vs `1.000`, or reordered JSON keys. For Postgres to DuckDB, values must also keep their type, since both engines have these types: bool, date, timestamp, time, interval, uuid, bytes, arrays, and structs or maps. JSON values compare as JSON, so JSON `null` is not SQL NULL. Both sides load an interval with 30-day months, so `interval '1 month'` equals `interval '30 days'`.
+
+A query whose last statement is INSERT, UPDATE, DELETE, or MERGE without RETURNING is `unverified`. DuckDB returns a row count for it, the other engines return no rows, so there is nothing to compare. End the query with a SELECT that reads the changed rows, or add RETURNING.
 
 In the example, typed conversion fixes the integer division and `R-CAST-TRUNC` fixes the cast, but the `T-ILIKE-UNICODE` trap fires. DuckDB returns an extra `ÉLODIE` row that SQLite does not.
 
@@ -126,12 +135,11 @@ uv run querymem check "SELECT name, round(price) FROM products ORDER BY name" --
 
 No Docker. The extra installs [pgserver](https://github.com/orm011/pgserver), which ships PostgreSQL 16.2 binaries.
 
-- **Where it runs.** The first Postgres check in a process starts a private server in a temp directory. On macOS and Linux it listens on a Unix socket in a 0700 directory, with no TCP port. The server and its directory are deleted at exit, including on SIGTERM, SIGHUP, and Ctrl-C. SIGKILL cannot be caught and leaves them behind.
+- **Where it runs.** The first Postgres check in a process starts a private server in a temp directory. It listens on a Unix socket in a 0700 directory, with no TCP port. The server and its directory are deleted at exit, including on SIGTERM, SIGHUP, and Ctrl-C. SIGKILL cannot be caught and leaves them behind.
 - **Locale.** Checks run in a database created with the `en_US.UTF-8` locale, so the machine needs that locale. If it is missing, `check` returns `ENGINE_START_FAILED` with the fix.
-- **Privileges.** Checked SQL is untrusted. On Postgres it runs as a non-superuser role with no CREATE on the database, in a schema that the server's admin creates for the check and drops afterwards. A superuser could run shell commands with `COPY ... TO PROGRAM`. SQLite cannot `ATTACH` files. DuckDB has external access off, a 2 GB memory limit, and 4 threads. It spills to a private temp directory capped at 1 GB, which is removed after the check.
-- **PG_DSN.** Set `PG_DSN` to use another Postgres instead, for example a newer version. Point it only at a disposable database: checked SQL runs with that role's privileges. The role needs CONNECT and CREATE on the database. A role that is, or through membership can `SET ROLE` to, a superuser, a role with CREATEROLE or BYPASSRLS, or `pg_execute_server_program`, `pg_read_server_files`, or `pg_write_server_files` is refused.
-- **Windows.** pgserver listens on 127.0.0.1 with trust auth there, so any local process can connect while a check runs. Prefer macOS or Linux, or `PG_DSN`.
-- **Root.** pgserver changes the host when run as root (it adds a system user and opens directory permissions), so querymem refuses to start it as root. Use a normal user, or `PG_DSN`.
+- **Privileges.** Checked SQL is untrusted. On Postgres, each check gets a fresh non-superuser role with no CREATE on the database, and a schema that the server's admin creates for that role. Both are dropped after the check, with anything the role owns. So a setting from `ALTER ROLE ... SET` or a password does not reach the next check, and a check running at the same time cannot read the schema. A superuser could run shell commands with `COPY ... TO PROGRAM`. SQLite cannot `ATTACH` files. DuckDB has external access off, a 2 GB memory limit, and 4 threads. Its spill, secret, and extension directories are one private temp directory, with spill capped at 1 GB, removed after the check.
+- **Windows.** querymem refuses to start pgserver there (`ENGINE_START_FAILED`). pgserver would listen on 127.0.0.1 with trust auth, so any local process could connect as its superuser. Use macOS or Linux, for example WSL.
+- **Root.** pgserver changes the host when run as root (it adds a system user and opens directory permissions), so querymem refuses to start it as root. Use a normal user.
 
 Without the extra, `check --from postgres` returns `ENGINE_UNAVAILABLE` with the install command.
 
@@ -146,9 +154,10 @@ uv run querymem seed
 
 Known limits of pgserver:
 
-- Its last release was June 2024, so Postgres is frozen at 16.2 and misses later 16.x security fixes. The isolation of checked SQL relies on that server's privilege checks. That is acceptable for a disposable local checker. Use `PG_DSN` for a current Postgres, still on a disposable database.
-- Wheels exist for Python 3.12 and earlier on macOS, Linux x86_64, and Windows. There is no Linux aarch64 wheel. On that platform the extra installs only the Postgres driver, so set `PG_DSN`.
-- psycopg reads a whole Postgres result into memory before the size cap applies. So the cap bounds what is compared, not the driver's memory.
+- Its last release was June 2024, so Postgres is frozen at 16.2 and misses later 16.x security fixes. The isolation of checked SQL relies on that server's privilege checks. That is acceptable for a disposable local checker.
+- Wheels exist for Python 3.12 and earlier on macOS, Linux x86_64, and Windows. There is no Linux aarch64 wheel, so the Postgres pair does not run there, and `check --from postgres` returns `ENGINE_UNAVAILABLE`.
+- Rows stream one at a time, but the driver still receives each row whole. One Postgres value can be up to 1 GB before the byte cap sees it.
+- Ctrl-C while the server is still starting can leave its temp directory behind.
 
 ## Where the data lives
 

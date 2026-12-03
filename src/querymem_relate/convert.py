@@ -17,6 +17,8 @@ from querymem_relate.knowledge import Pair, Rule
 # sqlglot logs a warning when it drops an unsupported construct. The gates report those instead.
 logging.getLogger("sqlglot").setLevel(logging.ERROR)
 
+DML = (exp.Insert, exp.Update, exp.Delete, exp.Merge)
+
 
 @dataclass
 class Conversion:
@@ -26,8 +28,11 @@ class Conversion:
     traps: list[str] = field(default_factory=list)
     gates: list[str] = field(default_factory=list)
     # Result columns of the last statement's top-level ORDER BY. None: no ORDER BY, so rows compare
-    # as a multiset. []: ORDER BY on something that is not a result column, so order is not checked.
+    # as a multiset. []: the sort columns are unknown, so whole rows compare in sequence.
     order_keys: list[int] | None = None
+    # The last statement is INSERT, UPDATE, DELETE, or MERGE without RETURNING. DuckDB returns a row
+    # count for it and the other engines return no rows, so there are no results to compare.
+    dml: bool = False
 
 
 def naive(sql: str, pair: Pair) -> str:
@@ -115,6 +120,7 @@ def convert(sql: str, pair: Pair, setup: str = "", rules: list[Rule] | None = No
     out = Conversion(target_sql="", naive_sql=naive(sql, pair))
     parsed = parse(sql, pair.source)
     out.order_keys = order_keys(parsed[-1], schema, pair.source) if parsed else None
+    out.dml = bool(parsed) and isinstance(parsed[-1], DML) and not parsed[-1].args.get("returning")
 
     # The schema usually comes from --setup, so gates and column-type traps check it too.
     ddl_nodes = [n for s in parse(setup, pair.source) for n in s.walk()]
