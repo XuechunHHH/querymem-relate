@@ -45,18 +45,32 @@ def _run(conn, sql: str) -> list[tuple]:
 
 
 _pg_server = None
+_pg_dsn_cache: str | None = None
 _pg_schemas = itertools.count()
+PG_LOCALE = "en_US.UTF-8"
 
 
 def _pg_dsn() -> str:
-    global _pg_server
+    """DSN of the database checks run in.
+
+    initdb takes its locale from the machine, so pgserver's default database sorts text
+    differently on a laptop and on a CI runner. Checks use a database created with a fixed
+    locale instead, so collation knowledge seeds the same everywhere that locale exists.
+    """
+    global _pg_server, _pg_dsn_cache
     if os.environ.get("PG_DSN"):
         return os.environ["PG_DSN"]
-    if _pg_server is None:
+    if _pg_dsn_cache is None:
         import pgserver
+        import psycopg
+        from psycopg.conninfo import make_conninfo
 
         _pg_server = pgserver.get_server(tempfile.mkdtemp(prefix="querymem-pg-"), cleanup_mode="delete")
-    return _pg_server.get_uri()
+        uri = _pg_server.get_uri()
+        with psycopg.connect(uri, autocommit=True) as admin:
+            admin.execute(f"CREATE DATABASE querymem TEMPLATE template0 LOCALE '{PG_LOCALE}'")
+        _pg_dsn_cache = make_conninfo(uri, dbname="querymem")
+    return _pg_dsn_cache
 
 
 def _connect(engine: str):
@@ -93,7 +107,10 @@ def engine_versions(source: str, target: str) -> str:
     versions = {
         "sqlite": lambda: f"sqlite {sqlite3.sqlite_version}",
         "duckdb": lambda: f"duckdb {duckdb.__version__}",
-        "postgres": lambda: "postgres " + _run(_connect("postgres"), "SHOW server_version")[0][0],
+        "postgres": lambda: "postgres {} ({})".format(*_run(
+            _connect("postgres"),
+            "SELECT current_setting('server_version'), datcollate FROM pg_database WHERE datname = current_database()",
+        )[0]),
     }
     return " / ".join([versions[source](), versions[target](), f"sqlglot {sqlglot.__version__}"])
 
