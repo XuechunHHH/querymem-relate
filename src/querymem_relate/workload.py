@@ -119,8 +119,10 @@ def run(workload: Path, pair: Pair, store: Path = graph.DEFAULT_STORE, *, record
     ddl = ddl_only(setup, pair.source)
 
     conn = graph.connect(store, read_only=not record)
+    from querymem_relate.memory import trusted_rules  # memory imports this module
+
     status = graph.statuses(conn, pair.source, pair.target)
-    trusted = [r for r in pair.rules if status.get(r.id) == "trusted"]
+    trusted = trusted_rules(conn, pair)
     at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     versions = engines.engine_versions(pair.source, pair.target)
 

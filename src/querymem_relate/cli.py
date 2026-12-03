@@ -99,7 +99,9 @@ def cmd_check(args) -> int:
             f"The store has no knowledge for {pair.name}.",
             f"Restore the committed store (`git checkout {graph.DEFAULT_STORE}`), or install the engine and run `querymem seed`.",
         )
-    trusted = [r for r in pair.rules if status.get(r.id) == "trusted"]
+    from querymem_relate.memory import trusted_rules
+
+    trusted = trusted_rules(conn, pair)
     try:
         conv = convert(args.sql, pair, setup, rules=trusted)
     except sqlglot.errors.SqlglotError as e:
@@ -207,21 +209,31 @@ def cmd_eval(args) -> int:
         return _error("ENGINE_START_FAILED", str(e), e.fix)
     except engines.SetupError as e:
         return _error("SETUP_ERROR", str(e), "Check the workload fixture.")
-    out = Path(args.workload) / f"report.{workload.SUFFIX[pair.source]}.json"
+    name = f"report.{workload.SUFFIX[pair.source]}.json"
+    # Only a run on the committed store may refresh the committed report. A run on another store
+    # (the README demo uses a copy in /tmp) writes its report next to that store.
+    on_default = Path(args.store).resolve() == graph.DEFAULT_STORE.resolve()
+    out = Path(args.workload) / name if on_default else Path(args.store).resolve().parent / f"{Path(args.workload).name}.{name}"
     out.write_text(json.dumps(jsonable(report), indent=2, default=str, ensure_ascii=False) + "\n")
     return _emit({"headline": report["headline"], "totals": report["totals"], "report": str(out)})
 
 
-def _known_rule(rule_id: str):
+def _known_rule(rule_id: str, store: str | None = None):
     from querymem_relate import memory
 
+    if store and Path(store).exists():
+        conn = graph.connect(Path(store), read_only=True)
+        try:
+            return memory.find_rule(rule_id, conn)
+        finally:
+            conn.close()
     return memory.find_rule(rule_id)
 
 
 def cmd_counterexample(args) -> int:
     from querymem_relate import memory
 
-    if _known_rule(args.rule) is None:
+    if _known_rule(args.rule, args.store) is None:
         return _error("UNKNOWN_ID", f"No rule named {args.rule}.", "Use a rule id from `querymem check` output.")
     try:
         setup = Path(args.setup).read_text() if args.setup else ""
@@ -235,7 +247,7 @@ def cmd_counterexample(args) -> int:
 def cmd_audit(args) -> int:
     from querymem_relate import memory
 
-    if _known_rule(args.rule) is None:
+    if _known_rule(args.rule, args.store) is None:
         return _error("UNKNOWN_ID", f"No rule named {args.rule}.", "Use a rule id from `querymem check` output.")
     try:
         report = memory.audit(Path(args.store), args.rule)
@@ -251,9 +263,31 @@ def cmd_audit(args) -> int:
 def cmd_impact(args) -> int:
     from querymem_relate import memory
 
-    if _known_rule(args.rule) is None:
+    if _known_rule(args.rule, args.store) is None:
         return _error("UNKNOWN_ID", f"No rule named {args.rule}.", "Use a rule id from `querymem check` output.")
     return _emit(memory.impact(Path(args.store), args.rule))
+
+
+def cmd_propose_rule(args) -> int:
+    from querymem_relate import memory
+    from querymem_relate.knowledge import Test
+    from querymem_relate.knowledge.template import TemplateError
+
+    extra = [Test(sql) for sql in args.test or []]
+    try:
+        report = memory.propose_rule(
+            Path(args.store), args.rule, args.match, args.rewrite, replaces=args.replaces,
+            pair_name=f"{args.source}->{args.target}", summary=args.summary or "", extra=extra,
+        )
+    except TemplateError as e:
+        return _error("BAD_TEMPLATE", str(e), "Use SQL with {name} placeholders, for example \"{x} LIKE {p}\".")
+    except ValueError as e:
+        return _error("BAD_PROPOSAL", str(e), "Pick a new rule id, and --replaces an existing rule or pass --test.")
+    except engines.EngineError as e:
+        return _error("ENGINE_START_FAILED", str(e), e.fix)
+    if report["status"] == "trusted" and report.get("replaces"):
+        report["next"] = f"Run `querymem impact {report['replaces']}` to see each affected query's history."
+    return _emit(report, 0 if report["status"] == "trusted" else 1)
 
 
 def cmd_why(args) -> int:
@@ -300,6 +334,16 @@ def main(argv: list[str] | None = None) -> int:
     im = sub.add_parser("impact", help="Show every query whose conversion used a rule, before and after re-checks.")
     im.add_argument("rule")
     im.set_defaults(fn=cmd_impact)
+    pr = sub.add_parser("propose-rule", help="Verify a template rule; if it replaces a rule, re-check what that rule affected.")
+    pr.add_argument("rule", help="New rule id, for example R-LIKE-ASCII-FOLD.")
+    pr.add_argument("--match", required=True, help="Source-dialect SQL with {name} placeholders.")
+    pr.add_argument("--rewrite", required=True, help="Target-dialect SQL using the same placeholders.")
+    pr.add_argument("--replaces", help="A rule this one replaces. Its tests, counterexamples included, become this rule's tests.")
+    pr.add_argument("--test", action="append", help="Extra test SQL in the source dialect. Repeat for more.")
+    pr.add_argument("--summary")
+    pr.add_argument("--from", dest="source", default="sqlite", choices=sorted({p.source for p in PAIRS.values()}))
+    pr.add_argument("--to", dest="target", default="duckdb", choices=sorted({p.target for p in PAIRS.values()}))
+    pr.set_defaults(fn=cmd_propose_rule)
     w = sub.add_parser("why", help="Show the tests and runs behind a rule, trap, or gate.")
     w.add_argument("id")
     w.set_defaults(fn=cmd_why)

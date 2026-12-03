@@ -147,14 +147,42 @@ def current_users(conn, rule_id: str) -> list[dict]:
     ).data()
 
 
+def proposed_rules(conn, source: str, target: str) -> list[dict]:
+    """Template rules stored in the graph for a pair (LLD-05)."""
+    return conn.execute(
+        "MATCH (s:Dialect {id: $s})<-[:FROM]-(r:Rule {origin: 'proposed'})-[:TO]->(t:Dialect {id: $t}) "
+        "RETURN r.id AS id, r.summary AS summary, r.status AS status, r.match_template AS match, r.rewrite_template AS rewrite "
+        "ORDER BY id",
+        {"s": source, "t": target},
+    ).data()
+
+
+def deprecate(conn, old_id: str, new_id: str) -> None:
+    conn.execute("MATCH (o:Rule {id: $o}), (n:Rule {id: $n}) CREATE (o)-[:DEPRECATED_BY]->(n)", {"o": old_id, "n": new_id})
+
+
+def latest_of(conn, rule_id: str) -> list[dict]:
+    """The newest conversion of every query whose conversion once used the rule."""
+    return conn.execute(
+        "MATCH (:Rule {id: $id})<-[:USED]-(c:Conversion)-[:CONVERTS]->(q:Query)<-[:HAS]-(w:Workload) "
+        "WHERE NOT (c)-[:REVISES]->() "
+        "MATCH (latest:Conversion {status: 'current'})-[:REVISES*0..]->(c) "
+        "RETURN DISTINCT latest.id AS conversion, latest.verdict AS verdict, q.id AS query_id, q.name AS query, "
+        "q.sql AS sql, w.id AS workload, w.path AS path ORDER BY query",
+        {"id": rule_id},
+    ).data()
+
+
 def impact(conn, rule_id: str) -> list[dict]:
     """Every conversion that ever used the rule, and its newest re-check, however many REVISES deep."""
     rows = conn.execute(
         "MATCH (:Rule {id: $id})<-[:USED]-(c:Conversion)-[:CONVERTS]->(q:Query)<-[:HAS]-(w:Workload) "
         "WHERE NOT (c)-[:REVISES]->() "
-        "OPTIONAL MATCH (latest:Conversion {status: 'current'})-[:REVISES*1..]->(c) "
+        "OPTIONAL MATCH p = (latest:Conversion {status: 'current'})-[:REVISES*1..]->(c) "
         "RETURN w.id AS workload, q.name AS query, q.intent AS intent, c.verdict AS before, c.bucket AS bucket_before, "
-        "latest.verdict AS after, latest.target_sql AS target_sql_after ORDER BY workload, query",
+        "latest.verdict AS after, latest.target_sql AS target_sql_after, "
+        "CASE WHEN p IS NULL THEN [c.verdict] ELSE reverse([n IN nodes(p) | n.verdict]) END AS history "
+        "ORDER BY workload, query",
         {"id": rule_id},
     ).data()
     return rows
