@@ -1,0 +1,407 @@
+{
+  "pair": "postgres->duckdb",
+  "workload": "chinook",
+  "headline": "30 queries on postgres->duckdb. Plain transpile: 5 run but return different rows, 0 fail. QueryMem fixes 0 with verified rules and 3 by typed conversion, explains 2 with a confirmed trap or gate, leaves 0 unexplained, and breaks 0.",
+  "totals": {
+    "correct": 25,
+    "silent_drift_fixed_by_rule": 0,
+    "silent_drift_fixed_by_types": 3,
+    "silent_drift_explained": 2,
+    "silent_drift_unexplained": 0,
+    "loud_failure_fixed_by_rule": 0,
+    "loud_failure_fixed_by_types": 0,
+    "loud_failure_explained": 0,
+    "loud_failure_unexplained": 0,
+    "broken_by_querymem": 0,
+    "invalid_query": 0
+  },
+  "queries": [
+    {
+      "name": "revenue_by_country",
+      "intent": "total sales per billing country, biggest first",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [
+        "PG-T-COLLATION"
+      ],
+      "gates": [],
+      "plain_sql": "SELECT billing_country, SUM(total) AS revenue FROM invoice GROUP BY billing_country ORDER BY revenue DESC NULLS FIRST, billing_country",
+      "target_sql": "SELECT invoice.billing_country AS billing_country, SUM(invoice.total) AS revenue FROM invoice AS invoice GROUP BY invoice.billing_country ORDER BY revenue DESC NULLS FIRST, billing_country"
+    },
+    {
+      "name": "top_artists_by_tracks",
+      "intent": "the ten artists with the most tracks",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [
+        "PG-T-COLLATION"
+      ],
+      "gates": [],
+      "plain_sql": "SELECT ar.name, COUNT(*) AS tracks FROM artist AS ar JOIN album AS al ON al.artist_id = ar.artist_id JOIN track AS t ON t.album_id = al.album_id GROUP BY ar.name ORDER BY tracks DESC NULLS FIRST, ar.name LIMIT 10",
+      "target_sql": "SELECT ar.name AS name, COUNT(*) AS tracks FROM artist AS ar JOIN album AS al ON al.artist_id = ar.artist_id JOIN track AS t ON t.album_id = al.album_id GROUP BY ar.name ORDER BY tracks DESC NULLS FIRST, name LIMIT 10"
+    },
+    {
+      "name": "track_minutes",
+      "intent": "whole minutes per track on the first album",
+      "bucket": "silent_drift_fixed_by_types",
+      "plain": "MISMATCH",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [],
+      "gates": [],
+      "plain_sql": "SELECT name, milliseconds / 60000 AS minutes FROM track WHERE album_id = 1 ORDER BY track_id",
+      "target_sql": "SELECT track.name AS name, CAST(TRUNC(track.milliseconds / 60000) AS BIGINT) AS minutes FROM track AS track WHERE track.album_id = 1 ORDER BY track.track_id"
+    },
+    {
+      "name": "avg_minutes_by_genre",
+      "intent": "average track length per genre, in minutes",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [
+        "PG-T-COLLATION"
+      ],
+      "gates": [],
+      "plain_sql": "SELECT g.name, ROUND(AVG(t.milliseconds) / 60000, 2) AS avg_minutes FROM track AS t JOIN genre AS g ON g.genre_id = t.genre_id GROUP BY g.name ORDER BY g.name",
+      "target_sql": "SELECT g.name AS name, ROUND(AVG(t.milliseconds) / 60000, 2) AS avg_minutes FROM track AS t JOIN genre AS g ON g.genre_id = t.genre_id GROUP BY g.name ORDER BY name"
+    },
+    {
+      "name": "customers_last_name_g",
+      "intent": "customers whose last name starts with g",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [
+        "PG-T-COLLATION"
+      ],
+      "gates": [],
+      "plain_sql": "SELECT first_name, last_name FROM customer WHERE last_name ILIKE 'g%' ORDER BY last_name, first_name",
+      "target_sql": "SELECT customer.first_name AS first_name, customer.last_name AS last_name FROM customer AS customer WHERE customer.last_name ILIKE 'g%' ORDER BY last_name, first_name"
+    },
+    {
+      "name": "brazil_customer_names",
+      "intent": "full names and companies of customers in Brazil",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [
+        "PG-T-COLLATION"
+      ],
+      "gates": [],
+      "plain_sql": "SELECT first_name || ' ' || last_name AS name, company FROM customer WHERE country = 'Brazil' ORDER BY name",
+      "target_sql": "SELECT customer.first_name || ' ' || customer.last_name AS name, customer.company AS company FROM customer AS customer WHERE customer.country = 'Brazil' ORDER BY name"
+    },
+    {
+      "name": "usa_customers_company",
+      "intent": "US customers with their company, or n/a",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [
+        "PG-T-COLLATION"
+      ],
+      "gates": [],
+      "plain_sql": "SELECT first_name, last_name, COALESCE(company, 'n/a') AS company FROM customer WHERE country = 'USA' ORDER BY last_name",
+      "target_sql": "SELECT customer.first_name AS first_name, customer.last_name AS last_name, COALESCE(customer.company, 'n/a') AS company FROM customer AS customer WHERE customer.country = 'USA' ORDER BY last_name"
+    },
+    {
+      "name": "sales_by_year",
+      "intent": "total sales per year",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [],
+      "gates": [],
+      "plain_sql": "SELECT EXTRACT(YEAR FROM invoice_date) AS year, SUM(total) AS sales FROM invoice GROUP BY 1 ORDER BY 1",
+      "target_sql": "SELECT EXTRACT(YEAR FROM invoice.invoice_date) AS year, SUM(invoice.total) AS sales FROM invoice AS invoice GROUP BY EXTRACT(YEAR FROM invoice.invoice_date) ORDER BY year"
+    },
+    {
+      "name": "invoices_per_month_2010",
+      "intent": "number of invoices per month in 2010",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [],
+      "gates": [],
+      "plain_sql": "SELECT DATE_TRUNC('MONTH', invoice_date) AS month, COUNT(*) AS invoices FROM invoice WHERE EXTRACT(YEAR FROM invoice_date) = 2010 GROUP BY 1 ORDER BY 1",
+      "target_sql": "SELECT DATE_TRUNC('MONTH', invoice.invoice_date) AS month, COUNT(*) AS invoices FROM invoice AS invoice WHERE EXTRACT(YEAR FROM invoice.invoice_date) = 2010 GROUP BY DATE_TRUNC('MONTH', invoice.invoice_date) ORDER BY month"
+    },
+    {
+      "name": "rounded_invoice_totals",
+      "intent": "invoice totals for customer 1, rounded to whole dollars",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [],
+      "gates": [],
+      "plain_sql": "SELECT invoice_id, ROUND(total) AS dollars FROM invoice WHERE customer_id = 1 ORDER BY invoice_id",
+      "target_sql": "SELECT invoice.invoice_id AS invoice_id, ROUND(invoice.total) AS dollars FROM invoice AS invoice WHERE invoice.customer_id = 1 ORDER BY invoice_id"
+    },
+    {
+      "name": "price_in_cents",
+      "intent": "unit price in cents for the first tracks",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [],
+      "gates": [],
+      "plain_sql": "SELECT name, CAST(unit_price * 100 AS INT) AS cents FROM track WHERE track_id <= 5 ORDER BY track_id",
+      "target_sql": "SELECT track.name AS name, CAST(track.unit_price * 100 AS INT) AS cents FROM track AS track WHERE track.track_id <= 5 ORDER BY track.track_id"
+    },
+    {
+      "name": "cities_upper",
+      "intent": "customer cities in capitals for a mailing label",
+      "bucket": "silent_drift_explained",
+      "plain": "MISMATCH",
+      "querymem": "MISMATCH",
+      "rules": [],
+      "traps": [
+        "PG-T-COLLATION",
+        "PG-T-UPPER-UNICODE"
+      ],
+      "gates": [],
+      "plain_sql": "SELECT DISTINCT UPPER(city) AS city FROM customer ORDER BY city",
+      "target_sql": "SELECT DISTINCT UPPER(customer.city) AS city FROM customer AS customer ORDER BY city"
+    },
+    {
+      "name": "employee_age",
+      "intent": "how old each employee is on 2026-01-01",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [
+        "PG-T-COLLATION"
+      ],
+      "gates": [],
+      "plain_sql": "SELECT last_name, AGE(CAST('2026-01-01' AS DATE), birth_date) AS age FROM employee ORDER BY last_name",
+      "target_sql": "SELECT employee.last_name AS last_name, AGE(CAST('2026-01-01' AS DATE), employee.birth_date) AS age FROM employee AS employee ORDER BY last_name"
+    },
+    {
+      "name": "tracks_ten_minutes_or_longer",
+      "intent": "number of tracks of ten minutes or more",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [],
+      "gates": [],
+      "plain_sql": "SELECT COUNT(*) AS tracks FROM track WHERE milliseconds / 1000 / 60 >= 10",
+      "target_sql": "SELECT COUNT(*) AS tracks FROM track AS track WHERE CAST(TRUNC(track.milliseconds / 1000 / 60) AS BIGINT) >= 10"
+    },
+    {
+      "name": "genre_share_percent",
+      "intent": "share of the catalog per genre, as a whole percent",
+      "bucket": "silent_drift_fixed_by_types",
+      "plain": "MISMATCH",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [
+        "PG-T-COLLATION"
+      ],
+      "gates": [],
+      "plain_sql": "SELECT g.name, COUNT(*) * 100 / (SELECT COUNT(*) FROM track) AS pct FROM track AS t JOIN genre AS g ON g.genre_id = t.genre_id GROUP BY g.name ORDER BY g.name",
+      "target_sql": "SELECT g.name AS name, CAST(TRUNC(COUNT(*) * 100 / (SELECT COUNT(*) AS _col_0 FROM track AS track)) AS BIGINT) AS pct FROM track AS t JOIN genre AS g ON g.genre_id = t.genre_id GROUP BY g.name ORDER BY name"
+    },
+    {
+      "name": "customer_spend_rank",
+      "intent": "rank customers by total spend",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [],
+      "gates": [],
+      "plain_sql": "SELECT customer_id, SUM(total) AS spend, RANK() OVER (ORDER BY SUM(total) DESC NULLS FIRST) AS rnk FROM invoice GROUP BY customer_id ORDER BY rnk, customer_id",
+      "target_sql": "SELECT invoice.customer_id AS customer_id, SUM(invoice.total) AS spend, RANK() OVER (ORDER BY SUM(invoice.total) DESC NULLS FIRST) AS rnk FROM invoice AS invoice GROUP BY invoice.customer_id ORDER BY rnk, customer_id"
+    },
+    {
+      "name": "playlist_sizes",
+      "intent": "number of tracks in each playlist, alphabetical",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [
+        "PG-T-COLLATION"
+      ],
+      "gates": [],
+      "plain_sql": "SELECT p.name, COUNT(pt.track_id) AS tracks FROM playlist AS p LEFT JOIN playlist_track AS pt ON pt.playlist_id = p.playlist_id GROUP BY p.playlist_id, p.name ORDER BY p.name, p.playlist_id",
+      "target_sql": "SELECT p.name AS name, COUNT(pt.track_id) AS tracks FROM playlist AS p LEFT JOIN playlist_track AS pt ON pt.playlist_id = p.playlist_id GROUP BY p.playlist_id, p.name ORDER BY name, p.playlist_id"
+    },
+    {
+      "name": "tracks_without_composer",
+      "intent": "number of tracks with no composer",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [],
+      "gates": [],
+      "plain_sql": "SELECT COUNT(*) AS tracks FROM track WHERE composer IS NULL",
+      "target_sql": "SELECT COUNT(*) AS tracks FROM track AS track WHERE track.composer IS NULL"
+    },
+    {
+      "name": "sales_for_missing_country",
+      "intent": "total sales for a country with no invoices (should be zero)",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [],
+      "gates": [],
+      "plain_sql": "SELECT COALESCE(SUM(total), 0) AS sales FROM invoice WHERE billing_country = 'Atlantis'",
+      "target_sql": "SELECT COALESCE(SUM(invoice.total), 0) AS sales FROM invoice AS invoice WHERE invoice.billing_country = 'Atlantis'"
+    },
+    {
+      "name": "audio_media_types",
+      "intent": "media types that are audio",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [],
+      "gates": [],
+      "plain_sql": "SELECT name FROM media_type WHERE name ILIKE '%audio%' ORDER BY media_type_id",
+      "target_sql": "SELECT media_type.name AS name FROM media_type AS media_type WHERE media_type.name ILIKE '%audio%' ORDER BY media_type.media_type_id"
+    },
+    {
+      "name": "artists_named_the",
+      "intent": "artists whose name starts with \"the \", alphabetical",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [
+        "PG-T-COLLATION"
+      ],
+      "gates": [],
+      "plain_sql": "SELECT name FROM artist WHERE name ILIKE 'the %' ORDER BY name",
+      "target_sql": "SELECT artist.name AS name FROM artist AS artist WHERE artist.name ILIKE 'the %' ORDER BY name"
+    },
+    {
+      "name": "short_album_titles",
+      "intent": "first ten characters of the first album titles",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [],
+      "gates": [],
+      "plain_sql": "SELECT album_id, SUBSTRING(title, 1, 10) AS short FROM album WHERE album_id <= 5 ORDER BY album_id",
+      "target_sql": "SELECT album.album_id AS album_id, SUBSTRING(album.title, 1, 10) AS short FROM album AS album WHERE album.album_id <= 5 ORDER BY album_id"
+    },
+    {
+      "name": "avg_invoice_by_country",
+      "intent": "average invoice per country, two decimals",
+      "bucket": "silent_drift_explained",
+      "plain": "MISMATCH",
+      "querymem": "MISMATCH",
+      "rules": [],
+      "traps": [
+        "PG-T-COLLATION"
+      ],
+      "gates": [],
+      "plain_sql": "SELECT billing_country, ROUND(AVG(total), 2) AS avg_total FROM invoice GROUP BY billing_country ORDER BY billing_country",
+      "target_sql": "SELECT invoice.billing_country AS billing_country, ROUND(AVG(invoice.total), 2) AS avg_total FROM invoice AS invoice GROUP BY invoice.billing_country ORDER BY billing_country"
+    },
+    {
+      "name": "track_size_mb",
+      "intent": "whole megabytes per track for the first tracks",
+      "bucket": "silent_drift_fixed_by_types",
+      "plain": "MISMATCH",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [],
+      "gates": [],
+      "plain_sql": "SELECT name, bytes / 1048576 AS mb FROM track WHERE track_id <= 10 ORDER BY track_id",
+      "target_sql": "SELECT track.name AS name, CAST(TRUNC(track.bytes / 1048576) AS BIGINT) AS mb FROM track AS track WHERE track.track_id <= 10 ORDER BY track.track_id"
+    },
+    {
+      "name": "long_or_short",
+      "intent": "label the first tracks as long or short",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [],
+      "gates": [],
+      "plain_sql": "SELECT name, CASE WHEN milliseconds > 300000 THEN 'long' ELSE 'short' END AS length FROM track WHERE track_id <= 10 ORDER BY track_id",
+      "target_sql": "SELECT track.name AS name, CASE WHEN track.milliseconds > 300000 THEN 'long' ELSE 'short' END AS length FROM track AS track WHERE track.track_id <= 10 ORDER BY track.track_id"
+    },
+    {
+      "name": "invoice_dates",
+      "intent": "the date part of the first invoices",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [],
+      "gates": [],
+      "plain_sql": "SELECT invoice_id, CAST(invoice_date AS DATE) AS day FROM invoice WHERE invoice_id <= 3 ORDER BY invoice_id",
+      "target_sql": "SELECT invoice.invoice_id AS invoice_id, CAST(invoice.invoice_date AS DATE) AS day FROM invoice AS invoice WHERE invoice.invoice_id <= 3 ORDER BY invoice_id"
+    },
+    {
+      "name": "customers_per_support_rep",
+      "intent": "number of customers each employee supports",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [],
+      "gates": [],
+      "plain_sql": "SELECT e.last_name, COUNT(c.customer_id) AS customers FROM employee AS e LEFT JOIN customer AS c ON c.support_rep_id = e.employee_id GROUP BY e.employee_id, e.last_name ORDER BY e.employee_id",
+      "target_sql": "SELECT e.last_name AS last_name, COUNT(c.customer_id) AS customers FROM employee AS e LEFT JOIN customer AS c ON c.support_rep_id = e.employee_id GROUP BY e.employee_id, e.last_name ORDER BY e.employee_id"
+    },
+    {
+      "name": "price_range",
+      "intent": "cheapest and most expensive unit price",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [],
+      "gates": [],
+      "plain_sql": "SELECT MIN(unit_price) AS low, MAX(unit_price) AS high FROM track",
+      "target_sql": "SELECT MIN(track.unit_price) AS low, MAX(track.unit_price) AS high FROM track AS track"
+    },
+    {
+      "name": "media_type_share",
+      "intent": "percent of tracks per media type, one decimal",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [
+        "PG-T-COLLATION"
+      ],
+      "gates": [],
+      "plain_sql": "SELECT m.name, ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER (), 1) AS pct FROM track AS t JOIN media_type AS m ON m.media_type_id = t.media_type_id GROUP BY m.name ORDER BY m.name",
+      "target_sql": "SELECT m.name AS name, ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER (), 1) AS pct FROM track AS t JOIN media_type AS m ON m.media_type_id = t.media_type_id GROUP BY m.name ORDER BY name"
+    },
+    {
+      "name": "customers_city_search",
+      "intent": "customers in a city containing \"são\", for a support lookup",
+      "bucket": "correct",
+      "plain": "PASS",
+      "querymem": "PASS",
+      "rules": [],
+      "traps": [],
+      "gates": [],
+      "plain_sql": "SELECT first_name, last_name, city FROM customer WHERE city ILIKE '%são%' ORDER BY customer_id",
+      "target_sql": "SELECT customer.first_name AS first_name, customer.last_name AS last_name, customer.city AS city FROM customer AS customer WHERE customer.city ILIKE '%são%' ORDER BY customer.customer_id"
+    }
+  ]
+}

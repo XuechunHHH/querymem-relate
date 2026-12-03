@@ -1,0 +1,133 @@
+"""Run a query workload on one pair and measure what plain transpile gets wrong (LLD-03).
+
+A workload directory holds the fixture (`chinook.<suffix>.sql`) and the queries
+(`queries.<suffix>.sql`). Each query has a `-- name:` line and an `-- intent:` line.
+
+Every query runs twice in the same loaded sessions: the plain `sqlglot.transpile` output, and the
+QueryMem conversion. Each is compared with the source engine, and the pair of results decides the
+query's bucket.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from querymem_relate import engines, graph
+from querymem_relate.convert import convert, parse
+from querymem_relate.differential import MISMATCH, PASS, SOURCE_ERROR, TARGET_ERROR, DiffResult, differential_check
+from querymem_relate.knowledge import Pair
+
+SUFFIX = {"sqlite": "sqlite", "postgres": "pg"}
+NAME = re.compile(r"^--\s*name:\s*(\S+)\s*$", re.MULTILINE)
+
+
+@dataclass
+class Query:
+    name: str
+    intent: str
+    sql: str
+
+
+def parse_queries(text: str) -> list[Query]:
+    """Split a query file on `-- name:` lines. The SQL is everything up to the next name, without
+    comment lines and the trailing semicolon."""
+    out = []
+    starts = list(NAME.finditer(text))
+    for i, m in enumerate(starts):
+        block = text[m.end(): starts[i + 1].start() if i + 1 < len(starts) else len(text)]
+        lines = block.strip().splitlines()
+        intent = next((ln.split(":", 1)[1].strip() for ln in lines if ln.strip().startswith("-- intent:")), "")
+        sql = "\n".join(ln for ln in lines if not ln.strip().startswith("--")).strip().rstrip(";").strip()
+        out.append(Query(m.group(1), intent, sql))
+    return out
+
+
+def ddl_only(setup: str, dialect: str) -> str:
+    """The CREATE statements of a fixture. Conversion needs only the column types, and parsing
+    thousands of INSERTs for every query would dominate the run."""
+    return ";\n".join(s.sql(dialect=dialect) for s in parse(setup, dialect) if s.key == "create")
+
+
+BUCKETS = (
+    "correct",
+    "silent_drift_fixed_by_rule",
+    "silent_drift_fixed_by_types",
+    "silent_drift_explained",
+    "silent_drift_unexplained",
+    "loud_failure_fixed_by_rule",
+    "loud_failure_fixed_by_types",
+    "loud_failure_explained",
+    "loud_failure_unexplained",
+    "broken_by_querymem",
+    "invalid_query",
+)
+
+
+def bucket(plain: DiffResult, ours: DiffResult, rules: list[str], traps: list[str], gates: list[str]) -> str:
+    """A fix is credited to a rule only when a verified rule applied. Otherwise the converter's
+    typed conversion (sqlglot with the setup schema) did it. An explanation is a confirmed trap or
+    gate that fired. That is a correlation, so the report lists the rows for a person to check."""
+    if plain.verdict == SOURCE_ERROR:
+        return "invalid_query"
+    if plain.verdict == PASS:
+        return "correct" if ours.verdict == PASS else "broken_by_querymem"
+    kind = "silent_drift" if plain.verdict == MISMATCH else "loud_failure"
+    if ours.verdict == PASS:
+        return f"{kind}_fixed_by_rule" if rules else f"{kind}_fixed_by_types"
+    return f"{kind}_explained" if (traps or gates) else f"{kind}_unexplained"
+
+
+def run(workload: Path, pair: Pair, store: Path = graph.DEFAULT_STORE) -> dict:
+    suffix = SUFFIX[pair.source]
+    setup = (workload / f"chinook.{suffix}.sql").read_text()
+    queries = parse_queries((workload / f"queries.{suffix}.sql").read_text())
+    ddl = ddl_only(setup, pair.source)
+
+    conn = graph.connect(store, read_only=True)
+    status = graph.statuses(conn, pair.source, pair.target)
+    conn.close()
+    trusted = [r for r in pair.rules if status.get(r.id) == "trusted"]
+
+    rows = []
+    # One loaded session for the whole workload, with a budget sized for every query.
+    budget = engines.CHECK_TIMEOUT_S * (2 * len(queries) + 1)
+    with engines.executors(pair.source, pair.target, setup, check_timeout=budget) as (src, tgt):
+        for q in queries:
+            conv = convert(q.sql, pair, ddl, rules=trusted)
+            traps = [t for t in conv.traps if status.get(t) == "confirmed"]
+            gates = [g for g in conv.gates if status.get(g) == "confirmed"]
+            kw = {"order_keys": conv.order_keys, "strict": pair.strict_types}
+            plain = differential_check(src, tgt, q.sql, conv.naive_sql, **kw)
+            ours = differential_check(src, tgt, q.sql, conv.target_sql, **kw)
+            rows.append({
+                "name": q.name,
+                "intent": q.intent,
+                "bucket": bucket(plain, ours, conv.rules, traps, gates),
+                "plain": plain.verdict,
+                "querymem": ours.verdict,
+                "rules": conv.rules,
+                "traps": traps,
+                "gates": gates,
+                "plain_sql": conv.naive_sql,
+                "target_sql": conv.target_sql,
+                **({"source_error": engines.sanitize(plain.source)} if plain.verdict == SOURCE_ERROR else {}),
+                **({"plain_error": engines.sanitize(plain.target)} if plain.verdict == TARGET_ERROR else {}),
+            })
+
+    totals = {b: sum(r["bucket"] == b for r in rows) for b in BUCKETS}
+    valid = len(rows) - totals["invalid_query"]
+
+    def sum_of(*suffixes: str) -> int:
+        return sum(totals[f"{k}_{s}"] for k in ("silent_drift", "loud_failure") for s in suffixes)
+
+    drift = sum(totals[b] for b in BUCKETS if b.startswith("silent_drift"))
+    loud = sum(totals[b] for b in BUCKETS if b.startswith("loud_failure"))
+    headline = (
+        f"{valid} queries on {pair.name}. Plain transpile: {drift} run but return different rows, {loud} fail. "
+        f"QueryMem fixes {sum_of('fixed_by_rule')} with verified rules and {sum_of('fixed_by_types')} by typed conversion, "
+        f"explains {sum_of('explained')} with a confirmed trap or gate, leaves {sum_of('unexplained')} unexplained, "
+        f"and breaks {totals['broken_by_querymem']}."
+    )
+    return {"pair": pair.name, "workload": workload.name, "headline": headline, "totals": totals, "queries": rows}

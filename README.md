@@ -15,6 +15,19 @@ The relationships that matter:
 
 When a rule fails an audit, one Cypher traversal returns every conversion derived from it, and the agent re-validates each one.
 
+## Results on a real workload
+
+QueryMem runs 30 store reports on [Chinook](https://github.com/lerocha/chinook-database), the public sample music-store database, in both its SQLite and Postgres versions. For each query it compares a plain `sqlglot.transpile` with its own conversion, both checked against the source engine:
+
+| Pair | Plain transpile runs but rows differ | Plain transpile fails | QueryMem fixes with a verified rule | fixes by typed conversion | explains with a trap | unexplained | breaks |
+|---|---|---|---|---|---|---|---|
+| SQLite to DuckDB | 7 | 2 | 5 | 3 | 1 | 0 | 0 |
+| Postgres to DuckDB | 5 | 0 | 0 | 3 | 2 | 0 | 0 |
+
+The other queries return the same rows either way. For example, plain transpile keeps `LastName LIKE 'g%'` as a case-sensitive DuckDB `LIKE`, which returns none of the 7 customers SQLite finds, from Girard to Gutiérrez. A verified rule makes it `ILIKE`. On Postgres, `ORDER BY` on city names sorts "São Paulo" differently, and the collation trap says why.
+
+Reproduce it with `uv run querymem eval workload/chinook` (add `--from postgres` for the second row). Per-query details, including the SQL each side ran, are in `workload/chinook/report.sqlite.json` and `report.pg.json`. The queries were written once and not tuned to these numbers. `workload/chinook/prepare.py` documents how the fixtures were derived from the upstream scripts.
+
 ## How it uses Relate
 
 - Mode: single file (`data/querymem.rl`)
