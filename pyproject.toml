@@ -8,3 +8,13 @@ dependencies = [
     "relate-db>=1.5.0",
     "sqlglot>=30.37.0",
 ]
+
+[project.scripts]
+querymem = "querymem_relate.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = ["pytest>=8"]
