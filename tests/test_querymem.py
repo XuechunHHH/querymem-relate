@@ -909,7 +909,7 @@ def test_template_rewrite_keeps_negation():
 
     r = template_rule("R-T", "t", "{x} LIKE {p}", FOLD, "sqlite", "duckdb", [])
     out = convert("SELECT 'Abc' NOT LIKE 'x%'", SQLITE, rules=[r]).target_sql
-    assert out.startswith("SELECT NOT (TRANSLATE(")
+    assert out.startswith("SELECT (NOT (TRANSLATE(")
 
 
 def test_template_errors():
@@ -965,3 +965,50 @@ def test_eval_on_another_store_does_not_touch_the_workload_report(store, capsys,
     assert code == 0
     assert not (w / "report.sqlite.json").exists()
     assert Path(out["report"]).parent == Path(store[0]).resolve().parent
+
+
+
+def test_template_review_fixes():
+    import sqlglot
+
+    from querymem_relate.convert import convert
+    from querymem_relate.knowledge.template import match, parse_template, template_rule
+
+    # A NOT-form template matches only NOT forms.
+    neg = parse_template("{x} NOT LIKE {p}", "sqlite")
+    assert match(sqlglot.parse_one("a LIKE b"), neg) is None
+    assert match(sqlglot.parse_one("a NOT LIKE b"), neg) is not None
+    # NOT LIKE ... ESCAPE is left alone instead of producing SQL DuckDB cannot parse.
+    fold = template_rule("R-T", "t", "{x} LIKE {p}", FOLD, "sqlite", "duckdb", [])
+    out = convert("SELECT 'ax' NOT LIKE 'A!%' ESCAPE '!'", SQLITE, rules=[fold])
+    assert out.rules == []
+    # Substitution keeps precedence.
+    in_or = template_rule("R-IN", "t", "{x} IN ({a}, {b})", "{x} = {a} OR {x} = {b}", "sqlite", "duckdb", [])
+    with engines.executors("sqlite", "duckdb") as (src, tgt):
+        for q in ("SELECT 2 NOT IN (1, 2)", "SELECT 0 AND 2 IN (1, 2)"):
+            assert rows_match(src(q), tgt(convert(q, SQLITE, rules=[in_or]).target_sql)), q
+        sq = template_rule("R-SQ", "t", "abs({x})", "{x} * {x}", "sqlite", "duckdb", [])
+        assert tgt(convert("SELECT abs(1 + 2)", SQLITE, rules=[sq]).target_sql) == [(9,)]
+
+
+def test_replacement_deprecates_the_old_rule_without_an_audit(memory_store, capsys):
+    s = str(memory_store)
+    run(capsys, "--store", s, "counterexample", "R-LIKE-ILIKE", "SELECT 'É' LIKE 'é'")
+    code, out = run(capsys, "--store", s, "propose-rule", "R-FOLD", "--replaces", "R-LIKE-ILIKE", "--match", "{x} LIKE {p}", "--rewrite", FOLD)
+    assert (code, out["status"]) == (0, "trusted")
+    _code, out = run(capsys, "--store", s, "check", "SELECT 'É' LIKE 'é'")
+    assert ([r["id"] for r in out["rules"]], out["verification"]["verdict"]) == (["R-FOLD"], "PASS")
+
+
+def test_chained_replacement_and_impact_of_a_proposed_rule(memory_store, capsys):
+    s = str(memory_store)
+    run(capsys, "--store", s, "counterexample", "R-LIKE-ILIKE", "SELECT 'É' LIKE 'é'")
+    run(capsys, "--store", s, "audit", "R-LIKE-ILIKE")
+    run(capsys, "--store", s, "propose-rule", "R-FOLD", "--replaces", "R-LIKE-ILIKE", "--match", "{x} LIKE {p}", "--rewrite", FOLD)
+    _code, out = run(capsys, "--store", s, "impact", "R-FOLD")
+    # Used only by re-checks, still found: one chain per query, each ending in PASS. The shared test
+    # store may hold other workloads that used the rule too.
+    chains = {(x["workload"], x["query"]): x["history"] for x in out["affected"]}
+    assert ("mini", "names_a_ci") in chains and all(h[-1] == "PASS" for h in chains.values())
+    code, out = run(capsys, "--store", s, "propose-rule", "R-FOLD2", "--replaces", "R-FOLD", "--match", "{x} LIKE {p}", "--rewrite", FOLD + " AND TRUE")
+    assert (code, out["status"], len(out["rechecked"])) == (0, "trusted", len(chains))

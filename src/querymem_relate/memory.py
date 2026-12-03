@@ -132,6 +132,7 @@ def propose_rule(
         }
         if status == "trusted" and replaces:
             graph.deprecate(conn, replaces, rule_id)
+            graph.set_status(conn, replaces, "deprecated")  # no longer trusted, so never applied again
             report["replaces"] = replaces
             report["rechecked"] = _recheck(conn, store, pair, graph.latest_of(conn, replaces), trusted_rules(conn, pair), at, versions)
         return report

@@ -66,9 +66,13 @@ def match(node: exp.Expression, template: exp.Expression, bound: dict | None = N
         return bound
     if type(node) is not type(template):
         return None
-    keys = ({k for k, v in template.args.items() if v not in (None, [], False)} | {
-        k for k, v in node.args.items() if v not in (None, [], False)
-    }) - ({"negate"} if bound.get("__root__") is template else set())
+    def present(v) -> bool:
+        return v is not None and v is not False and v != []  # identity for False, so an int 0 still counts
+
+    # At the root, a positive template also covers the NOT form (the caller wraps the rewrite in
+    # NOT). A negated template must match negation exactly, or it would invert positive nodes.
+    skip = {"negate"} if bound.get("__root__") is template and not template.args.get("negate") else set()
+    keys = ({k for k, v in template.args.items() if present(v)} | {k for k, v in node.args.items() if present(v)}) - skip
     for k in keys:
         tv, nv = template.args.get(k), node.args.get(k)
         if isinstance(tv, exp.Expression) or isinstance(nv, exp.Expression):
@@ -89,6 +93,21 @@ def match(node: exp.Expression, template: exp.Expression, bound: dict | None = N
     return bound
 
 
+_ATOMIC = (exp.Column, exp.Literal, exp.Paren, exp.Null, exp.Boolean, exp.Star, exp.Identifier)
+
+
+def _atomic(e: exp.Expression) -> bool:
+    # sqlglot's operators (Or, And, EQ, Add, Like, Not, ...) subclass Func too, so a plain Func check
+    # would treat `a OR b` as atomic. A function call is atomic; an operator is not.
+    return isinstance(e, _ATOMIC) or (isinstance(e, exp.Func) and not isinstance(e, (exp.Binary, exp.Unary)))
+
+
+def _wrap(e: exp.Expression) -> exp.Expression:
+    """sqlglot generates SQL from the tree without adding parentheses, so a substituted `a + b`
+    under `*`, or an OR rewrite under AND, would re-associate. Parenthesize anything non-atomic."""
+    return e if _atomic(e) else exp.Paren(this=e)
+
+
 def substitute(template: exp.Expression, bound: dict) -> exp.Expression:
     bound = {k: v for k, v in bound.items() if k != "__root__"}
 
@@ -97,10 +116,10 @@ def substitute(template: exp.Expression, bound: dict) -> exp.Expression:
         if name is not None:
             if name not in bound:
                 raise TemplateError(f"rewrite uses {{{name}}}, which the match template does not bind")
-            return bound[name].copy()
+            return _wrap(bound[name].copy())
         return n
 
-    return template.copy().transform(fill)
+    return _wrap(template.copy().transform(fill))
 
 
 def template_rule(
@@ -111,10 +130,17 @@ def template_rule(
     unbound = {_placeholder(n) for n in r.walk() if _placeholder(n)} - {_placeholder(n) for n in m.walk() if _placeholder(n)}
     if unbound:
         raise TemplateError(f"rewrite uses placeholders the match does not bind: {sorted(unbound)}")
+    def matches(n: exp.Expression) -> bool:
+        # NOT LIKE ... ESCAPE parses as Escape(Like(negate)), so a NOT wrapped around the inner Like
+        # would leave ESCAPE attached to the NOT. Leave that shape alone: verification still sees it.
+        if n.args.get("negate") and not m.args.get("negate") and isinstance(n.parent, exp.Escape):
+            return False
+        return match(n, m) is not None
+
     def rewrite(n: exp.Expression) -> exp.Expression:
         out = substitute(r, match(n, m))
         if n.args.get("negate") and not m.args.get("negate"):
-            return exp.Not(this=exp.Paren(this=out))
+            return exp.Paren(this=exp.Not(this=out))
         return out
 
-    return Rule(rule_id, summary, lambda n: match(n, m) is not None, rewrite, tests)
+    return Rule(rule_id, summary, matches, rewrite, tests)

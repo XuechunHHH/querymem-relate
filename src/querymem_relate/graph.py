@@ -162,10 +162,10 @@ def deprecate(conn, old_id: str, new_id: str) -> None:
 
 
 def latest_of(conn, rule_id: str) -> list[dict]:
-    """The newest conversion of every query whose conversion once used the rule."""
+    """The newest conversion of every query where any conversion, original or re-check, used the
+    rule. A proposed rule is only ever used by re-checks, so this cannot start from originals."""
     return conn.execute(
         "MATCH (:Rule {id: $id})<-[:USED]-(c:Conversion)-[:CONVERTS]->(q:Query)<-[:HAS]-(w:Workload) "
-        "WHERE NOT (c)-[:REVISES]->() "
         "MATCH (latest:Conversion {status: 'current'})-[:REVISES*0..]->(c) "
         "RETURN DISTINCT latest.id AS conversion, latest.verdict AS verdict, q.id AS query_id, q.name AS query, "
         "q.sql AS sql, w.id AS workload, w.path AS path ORDER BY query",
@@ -176,8 +176,12 @@ def latest_of(conn, rule_id: str) -> list[dict]:
 def impact(conn, rule_id: str) -> list[dict]:
     """Every conversion that ever used the rule, and its newest re-check, however many REVISES deep."""
     rows = conn.execute(
-        "MATCH (:Rule {id: $id})<-[:USED]-(c:Conversion)-[:CONVERTS]->(q:Query)<-[:HAS]-(w:Workload) "
-        "WHERE NOT (c)-[:REVISES]->() "
+        # Start from every conversion that used the rule, walk REVISES back to the root of its
+        # chain, and report each chain once.
+        "MATCH (:Rule {id: $id})<-[:USED]-(u:Conversion) "
+        "MATCH (u)-[:REVISES*0..]->(c:Conversion) WHERE NOT (c)-[:REVISES]->() "
+        "WITH DISTINCT c "
+        "MATCH (c)-[:CONVERTS]->(q:Query)<-[:HAS]-(w:Workload) "
         "OPTIONAL MATCH p = (latest:Conversion {status: 'current'})-[:REVISES*1..]->(c) "
         "RETURN w.id AS workload, q.name AS query, q.intent AS intent, c.verdict AS before, c.bucket AS bucket_before, "
         "latest.verdict AS after, latest.target_sql AS target_sql_after, "
