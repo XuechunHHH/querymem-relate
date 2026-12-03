@@ -1,5 +1,10 @@
+import datetime
 import decimal
 import json
+import os
+import signal
+import threading
+import uuid
 from pathlib import Path
 
 import pytest
@@ -8,7 +13,7 @@ from sqlglot import exp
 from querymem_relate import cli, engines, graph
 from querymem_relate import seed as seed_mod
 from querymem_relate.differential import normalize_value, rows_match
-from querymem_relate.knowledge import PAIRS, Pair, Rule, Test
+from querymem_relate.knowledge import PAIRS, Gate, Pair, Rule, Test, Trap
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
 SQLITE = PAIRS["sqlite->duckdb"]
@@ -22,12 +27,24 @@ def _reject_nan(c):
 @pytest.fixture(scope="module")
 def store(tmp_path_factory):
     path = tmp_path_factory.mktemp("store") / "q.rl"
-    return path, seed_mod.seed(path)
+    return path, seed_mod.seed(path, allow_partial=True)  # without the extra, the postgres pair is skipped
 
 
 def run(capsys, *argv):
     code = cli.main(list(argv))
     return code, json.loads(capsys.readouterr().out, parse_constant=_reject_nan)
+
+
+def interrupted(capsys, *argv):
+    """Run the CLI and send this process a real SIGINT (Ctrl-C) after 0.5 s."""
+    old = signal.getsignal(signal.SIGINT)
+    timer = threading.Timer(0.5, os.kill, (os.getpid(), signal.SIGINT))
+    timer.start()
+    try:
+        return run(capsys, *argv)
+    finally:
+        timer.cancel()
+        signal.signal(signal.SIGINT, old)
 
 
 # ---- comparison ---------------------------------------------------------------------------------
@@ -112,6 +129,19 @@ def test_strict_types_keep_bool_date_bytes_apart():
         assert not rows_match([(a,)], [(b,)], strict=True), (a, b)
 
 
+def test_strict_types_tag_nested_and_temporal_values():
+    u = uuid.UUID("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11")
+    for a, b in [(u, str(u)), (datetime.timedelta(days=1), "1 day, 0:00:00"), (datetime.time(12), "12:00:00")]:
+        assert rows_match([(a,)], [(b,)]), (a, b)  # loose, for SQLite
+        assert not rows_match([(a,)], [(b,)], strict=True), (a, b)
+    for a, b in [([1, 2], '[{"$num":"1"},{"$num":"2"}]'), ({"a": 1}, '{"a":{"$num":"1"}}')]:
+        assert normalize_value(a) == b  # loose: canonical JSON text
+        assert not rows_match([(a,)], [(b,)], strict=True), (a, b)
+        assert rows_match([(a,)], [(a,)], strict=True), a
+    assert not rows_match([([1, 2],)], [((1, 2),)], strict=True)
+    assert not rows_match([([1],)], [({"1": 1},)], strict=True)
+
+
 def test_unknown_order_keys_compare_whole_rows():
     assert not rows_match([(1,), (2,)], [(2,), (1,)], order_keys=[])
     assert rows_match([(1,), (2,)], [(2,), (1,)])
@@ -138,10 +168,22 @@ def test_result_size_cap(monkeypatch):
 
 def test_duckdb_spills_to_a_private_capped_dir():
     with engines.executors("sqlite", "duckdb") as (_src, tgt):
-        spill, cap = tgt("SELECT current_setting('temp_directory'), current_setting('max_temp_directory_size')")[0]
+        spill, cap, secrets, extensions = tgt(
+            "SELECT current_setting('temp_directory'), current_setting('max_temp_directory_size'), "
+            "current_setting('secret_directory'), current_setting('extension_directory')"
+        )[0]
         assert "querymem-duckdb-" in spill and Path(spill).is_dir()
         assert cap.startswith(("1.0 GiB", "953.6 MiB", "1GB", "1.0GB")) or "GiB" in cap or "MiB" in cap
-    assert not Path(spill).exists()
+        assert secrets.startswith(spill) and extensions.startswith(spill)
+        with pytest.raises(Exception, match="locked"):
+            tgt("SET secret_directory = '/tmp'")
+    assert not Path(spill).exists() and spill not in engines._duckdb_dirs
+
+
+def test_sqlite_caps_string_and_blob_size():
+    with engines.executors("sqlite", "duckdb") as (src, _tgt):
+        with pytest.raises(Exception, match="too big"):
+            src(f"SELECT length(zeroblob({engines.MAX_RESULT_BYTES + 1}))")
 
 
 def test_empty_statements_do_not_crash(store, capsys, tmp_path):
@@ -156,6 +198,33 @@ def test_setup_that_does_not_parse(store, capsys, tmp_path):
     assert (code, out["error"]["code"]) == (2, "SETUP_ERROR")
 
 
+def test_seed_deletes_a_pair_that_fails_midway(tmp_path, monkeypatch):
+    real, calls = seed_mod._diff, []
+
+    def flaky(*a, **k):
+        calls.append(1)
+        if len(calls) > 3:  # after the first trap's tests are written
+            raise engines.EngineError("engine died", "restart it")
+        return real(*a, **k)
+
+    monkeypatch.setattr(seed_mod, "_diff", flaky)
+    report = seed_mod.seed(tmp_path / "p.rl", {"sqlite->duckdb": SQLITE}, allow_partial=True)
+    assert report["pairs"]["sqlite->duckdb"] == {"skipped": "engine died", "fix": "restart it"}
+    conn = graph.connect(tmp_path / "p.rl", read_only=True)
+    try:
+        assert graph.statuses(conn, "sqlite", "duckdb") == {}
+        assert conn.execute("MATCH (n) WHERE n:Test OR n:Run RETURN count(n) AS n").data()[0]["n"] == 0
+    finally:
+        conn.close()
+
+
+def test_seed_defaults_to_refusing_a_partial_store(tmp_path, monkeypatch):
+    monkeypatch.setattr(engines, "available", lambda e: e != "postgres")
+    with pytest.raises(seed_mod.SeedIncomplete):
+        seed_mod.seed(tmp_path / "q.rl")
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_seed_cleans_temp_store_on_failure(tmp_path, monkeypatch):
     def boom(*_a, **_k):
         raise ValueError("matcher bug")
@@ -167,9 +236,14 @@ def test_seed_cleans_temp_store_on_failure(tmp_path, monkeypatch):
 
 
 def test_select_star_order_is_checked(store, capsys, tmp_path):
-    (tmp_path / "o.sql").write_text("CREATE TABLE t(n INT, s TEXT); INSERT INTO t VALUES (1, 'a'), (2, 'b');")
+    from querymem_relate.convert import convert
+
+    setup = "CREATE TABLE t(n INT, s TEXT); INSERT INTO t VALUES (1, 'a'), (2, 'b');"
+    assert convert("SELECT * FROM t ORDER BY s", SQLITE, setup).order_keys == [1]
+    (tmp_path / "o.sql").write_text(setup)
     code, out = run(capsys, "--store", str(store[0]), "check", "SELECT * FROM t ORDER BY s", "--setup", str(tmp_path / "o.sql"))
-    assert (code, out["verdict"], out["verification"]["order_checked"]) == (0, "safe", True)
+    assert (code, out["verdict"], out["verification"]["ordered"]) == (0, "safe", True)
+    assert "order_checked" not in out["verification"]
 
 
 def test_wide_exact_values_stay_distinct():
@@ -195,13 +269,35 @@ def test_qualified_order_key_is_not_an_output_alias():
     assert order_keys(sqlglot.parse_one("SELECT k AS name FROM b ORDER BY b.name")) == []
 
 
-def test_target_limit_is_unverified(store, capsys, monkeypatch):
+# SQLite returns 0 rows (LIKE keeps É and é apart). DuckDB's ILIKE folds them and returns 10.
+FOLDED = "WITH RECURSIVE t(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM t WHERE x < 10) SELECT x FROM t WHERE 'É' LIKE 'é'"
+
+
+def test_target_over_row_cap_is_a_mismatch(store, capsys, monkeypatch):
     monkeypatch.setattr(engines, "MAX_RESULT_ROWS", 5)
-    # SQLite returns 0 rows (LIKE keeps É and é apart); DuckDB's ILIKE folds them and returns 10.
-    sql = "WITH RECURSIVE t(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM t WHERE x < 10) SELECT x FROM t WHERE 'É' LIKE 'é'"
-    code, out = run(capsys, "--store", str(store[0]), "check", sql)
+    code, out = run(capsys, "--store", str(store[0]), "check", FOLDED)
+    assert (code, out["verdict"], out["verification"]["verdict"]) == (1, "mismatch", "MISMATCH")
+    assert out["verification"]["source"] == [] and "row counts differ" in out["verification"]["note"]
+
+
+def test_target_over_byte_cap_is_unverified(store, capsys, monkeypatch):
+    monkeypatch.setattr(engines, "MAX_RESULT_BYTES", 100)
+    code, out = run(capsys, "--store", str(store[0]), "check", FOLDED)
     assert (code, out["verdict"], out["verification"]["verdict"]) == (1, "unverified", "TARGET_ERROR")
-    assert "limit" in out["verification"]["note"]
+    assert "limit" in out["verification"]["note"] and "fewer rows" in out["next"]
+
+
+def test_dml_last_statement_is_unverified(store, capsys, tmp_path):
+    (tmp_path / "t.sql").write_text("CREATE TABLE t(a INT); INSERT INTO t VALUES (1);")
+    setup = ("--setup", str(tmp_path / "t.sql"))
+    for sql in ("INSERT INTO t VALUES (2)", "UPDATE t SET a = 3", "DELETE FROM t"):
+        code, out = run(capsys, "--store", str(store[0]), "check", sql, *setup)
+        assert (code, out["verdict"]) == (1, "unverified"), sql
+        assert "RETURNING" in out["verification"]["note"] and "SELECT" in out["next"]
+    code, out = run(capsys, "--store", str(store[0]), "check", "INSERT INTO t VALUES (2) RETURNING a", *setup)
+    assert (code, out["verdict"], out["verification"]["target"]) == (0, "safe", [[2]])
+    code, out = run(capsys, "--store", str(store[0]), "check", "INSERT INTO t VALUES (2); SELECT a FROM t", *setup)
+    assert (code, out["verdict"]) == (0, "safe")
 
 
 def test_order_checks_keys_not_ties():
@@ -234,6 +330,26 @@ def test_seed_rejects_wrong_and_unused_rules(tmp_path):
     pairs = {"sqlite->duckdb": Pair("sqlite", "duckdb", [wrong, no_op, never], [], [])}
     report = seed_mod.seed(tmp_path / "bad.rl", pairs)["pairs"]["sqlite->duckdb"]
     assert report["rules"] == {"R-WRONG": "rejected", "R-NO-OP": "redundant", "R-NEVER": "rejected"}
+
+
+def test_seed_rejects_a_rule_that_breaks_an_ignore_test(tmp_path):
+    cast = next(r for r in SQLITE.rules if r.id == "R-CAST-TRUNC")
+    fires = Rule("R-FIRES", cast.summary, cast.match, cast.rewrite, cast.tests, ignores=[Test("SELECT CAST(2.9 AS INTEGER)")])
+    # The rule leaves this input alone, but it still differs: SQLite LIKE ignores ASCII case, DuckDB's does not.
+    fails = Rule("R-FAILS", cast.summary, cast.match, cast.rewrite, cast.tests, ignores=[Test("SELECT 'A' LIKE 'a'")])
+    control = Rule("R-CONTROL", cast.summary, cast.match, cast.rewrite, cast.tests, ignores=[Test("SELECT 2.9")])
+    pairs = {"sqlite->duckdb": Pair("sqlite", "duckdb", [fires, fails, control], [], [])}
+    report = seed_mod.seed(tmp_path / "i.rl", pairs)["pairs"]["sqlite->duckdb"]
+    assert report["rules"] == {"R-FIRES": "rejected", "R-FAILS": "rejected", "R-CONTROL": "trusted"}
+
+
+def test_seed_does_not_confirm_items_whose_matcher_never_fires(tmp_path):
+    # The engines disagree on the trap test and DuckDB rejects the gate test, but nothing detects them.
+    trap = Trap("T-NEVER", "never matches", lambda n: False, [Test("SELECT 'A' LIKE 'a'")])
+    gate = Gate("G-NEVER", "never matches", "none", lambda n: False, [Test("SELECT length(randomblob(4))")])
+    pairs = {"sqlite->duckdb": Pair("sqlite", "duckdb", [], [trap], [gate])}
+    report = seed_mod.seed(tmp_path / "n.rl", pairs)["pairs"]["sqlite->duckdb"]
+    assert (report["traps"], report["gates"]) == ({"T-NEVER": "unconfirmed"}, {"G-NEVER": "unconfirmed"})
 
 
 def test_seed_refuses_to_drop_a_pair(tmp_path, capsys, monkeypatch):
@@ -288,7 +404,11 @@ def test_setup_with_semicolon_in_literal(store, capsys, tmp_path):
 def test_source_error_is_unverified(store, capsys):
     code, out = run(capsys, "--store", str(store[0]), "check", "SELECT * FROM nope")
     assert (code, out["verdict"]) == (1, "unverified")
-    assert "--setup" in out["verification"]["note"]
+    assert "--setup" in out["verification"]["note"] and "--setup" in out["next"]
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT no_such_fn(1)")
+    assert out["verdict"] == "unverified" and "runs on SQLite" in out["next"]
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT 7/2")
+    assert out["next"] == cli.WHY_NEXT
 
 
 def test_missing_setup_file_is_a_json_error(store, capsys):
@@ -330,11 +450,67 @@ def test_check_reports_missing_engine(store, capsys, monkeypatch):
 
 def test_check_reports_pair_missing_from_store(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(engines, "available", lambda e: e != "postgres")
-    seed_mod.seed(tmp_path / "s.rl")
+    seed_mod.seed(tmp_path / "s.rl", allow_partial=True)
     monkeypatch.setattr(engines, "available", lambda e: True)
     code, out = run(capsys, "--store", str(tmp_path / "s.rl"), "check", "SELECT 1", "--from", "postgres")
     assert (code, out["error"]["code"]) == (2, "NO_PAIR_KNOWLEDGE")
     assert "git checkout" in out["error"]["fix"]
+
+
+def test_engine_start_failure_is_a_json_error(capsys, monkeypatch):
+    # Windows is refused before pgserver is imported, so this runs without the extra too. The
+    # committed store has the postgres pair even when this run could not seed it.
+    monkeypatch.setattr(engines, "available", lambda e: True)
+    monkeypatch.setattr(engines, "_pg_admin_dsn", None)
+    monkeypatch.setattr(engines.sys, "platform", "win32")
+    code, out = run(capsys, "--store", str(graph.DEFAULT_STORE), "check", "SELECT 1", "--from", "postgres")
+    assert (code, out["error"]["code"]) == (2, "ENGINE_START_FAILED")
+    assert "127.0.0.1" in out["error"]["message"] and "WSL" in out["error"]["fix"]
+
+
+def test_unexpected_engine_failure_is_a_json_error(store, capsys, monkeypatch):
+    def boom(*_a, **_k):
+        raise RuntimeError(f"driver bug in {Path.home()}/x")
+
+    monkeypatch.setattr(cli, "differential_check", boom)
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT 1")
+    assert (code, out["error"]["code"]) == (2, "ENGINE_ERROR")
+    assert str(Path.home()) not in out["error"]["message"]
+
+
+def test_ctrl_c_is_interrupted_not_unverified(store, capsys):
+    slow = "WITH RECURSIVE r(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM r) SELECT count(*) FROM r"
+    code, out = interrupted(capsys, "--store", str(store[0]), "check", slow)
+    assert (code, out["error"]["code"]) == (130, "INTERRUPTED")
+
+
+def test_ctrl_c_stops_a_duckdb_query():
+    old = signal.getsignal(signal.SIGINT)
+    engines.install_signal_handlers()
+    timer = threading.Timer(0.5, os.kill, (os.getpid(), signal.SIGINT))
+    try:
+        with engines.executors("sqlite", "duckdb") as (_src, tgt):
+            timer.start()
+            with pytest.raises(KeyboardInterrupt):
+                tgt("SELECT sum(a.range * b.range) FROM range(300000) a, range(300000) b")
+    finally:
+        timer.cancel()
+        signal.signal(signal.SIGINT, old)
+
+
+def test_postgres_round_matcher_ignores_a_domain():
+    from querymem_relate.convert import convert
+
+    # DuckDB has no CREATE DOMAIN, so `check` reports SETUP_ERROR. The matcher must not crash first.
+    setup = "CREATE DOMAIN f8 AS float8; CREATE TABLE t(x f8); INSERT INTO t VALUES (2.5);"
+    assert convert("SELECT round(x) FROM t", PAIRS["postgres->duckdb"], setup).rules == []
+
+
+def test_windows_refuses_pgserver(monkeypatch):
+    monkeypatch.setattr(engines, "_pg_admin_dsn", None)
+    monkeypatch.setattr(engines.sys, "platform", "win32")
+    with pytest.raises(engines.EngineError, match="trust auth"):
+        engines._pg_admin()
 
 
 # ---- postgres -----------------------------------------------------------------------------------
@@ -355,7 +531,7 @@ def test_postgres_check_rewrite_trap_gate(store, capsys):
     assert (code, out["verdict"], [r["id"] for r in out["rules"]]) == (0, "rewrite", ["PG-R-ROUND-FLOAT"])
     code, out = run(capsys, "--store", s, "check", "SELECT name FROM products ORDER BY name", "--from", "postgres", "--setup", str(EXAMPLES / "products.pg.sql"))
     assert [t["id"] for t in out["traps"]] == ["PG-T-COLLATION"]
-    assert (code, out["verdict"], out["verification"]["order_checked"]) == (1, "mismatch", True)
+    assert (code, out["verdict"], out["verification"]["ordered"]) == (1, "mismatch", True)
     for ddl in ("CREATE TABLE x(id SERIAL)", "CREATE TABLE x(id BIGSERIAL)", "CREATE TABLE x(id INT GENERATED ALWAYS AS\n IDENTITY)"):
         code, out = run(capsys, "--store", s, "check", ddl, "--from", "postgres")
         assert (code, out["verdict"]) == (1, "block"), ddl
@@ -405,6 +581,21 @@ def test_postgres_jsonb_build_is_a_gate(store, capsys):
 
 
 @needs_pg
+def test_postgres_strict_nested_and_temporal_types():
+    from querymem_relate.differential import differential_check
+
+    u = "'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'"
+    pg = f"SELECT ARRAY[1, 2], '1 day'::interval, TIME '12:00', {u}::uuid"
+    with engines.executors("postgres", "duckdb") as (src, tgt):
+        same = f"SELECT [1, 2], INTERVAL '1 day', TIME '12:00', {u}::UUID"
+        assert differential_check(src, tgt, pg, same, strict=True).verdict == "PASS"
+        for text in (f"SELECT '[1,2]', INTERVAL '1 day', TIME '12:00', {u}::UUID", f"SELECT [1, 2], INTERVAL '1 day', '12:00:00', {u}"):
+            assert differential_check(src, tgt, pg, text, strict=True).verdict == "MISMATCH", text
+        # Known limit: both drivers load an interval as a timedelta, which counts a month as 30 days.
+        assert differential_check(src, tgt, "SELECT '1 month'::interval", "SELECT INTERVAL '30 days'", strict=True).verdict == "PASS"
+
+
+@needs_pg
 def test_postgres_strict_types_and_json_null(store, capsys):
     s = str(store[0])
     code, out = run(capsys, "--store", s, "check", "SELECT 'null'::jsonb, '\"a\"'::jsonb, true", "--from", "postgres")
@@ -446,6 +637,44 @@ def test_postgres_open_or_aborted_transaction(store, capsys):
     assert out["verdict"] == "safe"
     with engines.executors("postgres", "duckdb") as (src, _tgt):
         assert src("SELECT count(*) FROM pg_namespace WHERE nspname LIKE 'qm\\_%' AND nspname <> current_schema()") == [(0,)]
+
+
+@needs_pg
+def test_postgres_role_per_check(tmp_path):
+    with engines.executors("postgres", "duckdb", "CREATE TABLE secret(a INT); INSERT INTO secret VALUES (1);") as (a, _):
+        role, schema = a("SELECT current_user, current_schema()")[0]
+        a("ALTER ROLE current_user SET work_mem = '77MB'")
+        a("ALTER ROLE current_user PASSWORD 'leaked'")
+        a("SELECT lo_create(0)")
+        with engines.executors("postgres", "duckdb") as (b, _):
+            assert b("SELECT current_user")[0][0] != role
+            with pytest.raises(Exception, match="permission denied"):
+                b(f"SELECT * FROM {schema}.secret")  # a check running at the same time
+    with engines.executors("postgres", "duckdb") as (c, _):
+        assert c("SHOW work_mem") != [("77MB",)]
+        assert c(f"SELECT count(*) FROM pg_roles WHERE rolname = '{role}'") == [(0,)]
+        assert c("SELECT count(*) FROM pg_largeobject_metadata") == [(0,)]
+
+
+@needs_pg
+def test_postgres_streams_rows_under_the_cap(monkeypatch):
+    import time
+
+    monkeypatch.setattr(engines, "MAX_RESULT_ROWS", 10)
+    with engines.executors("postgres", "duckdb") as (src, _tgt):
+        start = time.monotonic()
+        with pytest.raises(engines.RowLimit):
+            src("SELECT generate_series(1, 50000000)")  # buffered whole, this takes many seconds
+        assert time.monotonic() - start < 3
+        # Statements without rows stream too.
+        assert src("CREATE TABLE t(a INT); INSERT INTO t VALUES (1); INSERT INTO t VALUES (2) RETURNING a") == [(2,)]
+        assert src("UPDATE t SET a = 3") == []
+
+
+@needs_pg
+def test_postgres_ctrl_c_is_interrupted(store, capsys):
+    code, out = interrupted(capsys, "--store", str(store[0]), "check", "SELECT pg_sleep(5)", "--from", "postgres")
+    assert (code, out["error"]["code"]) == (130, "INTERRUPTED")
 
 
 @needs_pg
@@ -492,36 +721,11 @@ def test_postgres_schema_dropped_after_check():
 
 
 @needs_pg
-def test_postgres_dangerous_dsn_roles_refused(monkeypatch):
-    import psycopg
-    from psycopg.conninfo import make_conninfo
-
-    with engines.executors("postgres", "duckdb"):
-        admin_uri = engines._pg_server.get_uri()  # pgserver's own superuser
-    with psycopg.connect(admin_uri, autocommit=True) as admin:
-        admin.execute("DROP ROLE IF EXISTS qm_ops; CREATE ROLE qm_ops LOGIN NOSUPERUSER; GRANT pg_execute_server_program TO qm_ops")
-        # NOSUPERUSER itself, but a member of postgres, so checked SQL could SET ROLE postgres.
-        admin.execute("DROP ROLE IF EXISTS qm_inherits; CREATE ROLE qm_inherits LOGIN NOSUPERUSER IN ROLE postgres")
-    monkeypatch.setattr(engines, "_pg_admin_dsn", None)
-    cases = (
-        (admin_uri, "postgres"),
-        (make_conninfo(admin_uri, user="qm_ops"), "pg_execute_server_program"),
-        (make_conninfo(admin_uri, user="qm_inherits"), "postgres"),
-    )
-    for dsn, held in cases:
-        monkeypatch.setenv("PG_DSN", dsn)
-        monkeypatch.setattr(engines, "_pg_dsn_cache", None)
-        with pytest.raises(engines.EngineError, match=held):
-            engines._pg_dsn()
-
-
-@needs_pg
 def test_pgserver_refuses_root(monkeypatch):
-    monkeypatch.delenv("PG_DSN", raising=False)
-    monkeypatch.setattr(engines, "_pg_dsn_cache", None)
+    monkeypatch.setattr(engines, "_pg_admin_dsn", None)
     monkeypatch.setattr(engines.os, "geteuid", lambda: 0, raising=False)
     with pytest.raises(engines.EngineError, match="root"):
-        engines._pg_dsn()
+        engines._pg_admin()
 
 
 @needs_pg
@@ -529,8 +733,8 @@ def test_seed_keeps_store_when_an_engine_fails(tmp_path, capsys, monkeypatch):
     store = tmp_path / "keep.rl"
     seed_mod.seed(store, {"sqlite->duckdb": SQLITE})
     before = store.read_bytes()
-    monkeypatch.setenv("PG_DSN", "host=/nonexistent dbname=x")
-    monkeypatch.setattr(engines, "_pg_dsn_cache", None)
+    monkeypatch.setattr(engines, "_pg_admin_dsn", None)
+    monkeypatch.setattr(engines.os, "geteuid", lambda: 0, raising=False)  # pgserver refuses to start
     code, out = run(capsys, "--store", str(store), "seed")
     assert (code, out["error"]["code"]) == (2, "SEED_INCOMPLETE")
     assert store.read_bytes() == before

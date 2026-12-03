@@ -121,8 +121,9 @@ class SeedIncomplete(Exception):
         self.report = report
 
 
-def seed(path: Path = graph.DEFAULT_STORE, pairs: dict[str, Pair] | None = None, *, allow_partial: bool = True) -> dict:
-    """Rebuild the store. A pair whose engine is not installed or does not start is skipped.
+def seed(path: Path = graph.DEFAULT_STORE, pairs: dict[str, Pair] | None = None, *, allow_partial: bool = False) -> dict:
+    """Rebuild the store. A pair whose engine is not installed or does not start is skipped, and
+    any of its knowledge written before the failure is deleted.
 
     The new graph is written to a temp file and moved over `path` only at the end. Without
     `allow_partial`, a skipped pair raises SeedIncomplete and the old store stays untouched.
@@ -143,6 +144,7 @@ def seed(path: Path = graph.DEFAULT_STORE, pairs: dict[str, Pair] | None = None,
                 try:
                     report["pairs"][name] = seed_pair(conn, pair, at)
                 except engines.EngineError as e:
+                    graph.delete_pair(conn, pair.source, pair.target)  # drop what it wrote before failing
                     report["pairs"][name] = {"skipped": str(e), "fix": e.fix}
         finally:
             conn.close()

@@ -172,6 +172,16 @@ def link_warns(conn, rule_id: str, trap_id: str) -> None:
     conn.execute("MATCH (r:Rule {id: $r}), (t:Trap {id: $t}) CREATE (r)-[:WARNS]->(t)", {"r": rule_id, "t": trap_id})
 
 
+def delete_pair(conn, source: str, target: str) -> None:
+    """Delete one pair's knowledge with its tests and runs. Dialect nodes stay, other pairs share them."""
+    conn.execute(
+        "MATCH (k {source: $source, target: $target}) WHERE k:Rule OR k:Trap OR k:Gate "
+        "OPTIONAL MATCH (k)<-[:CHECKS]-(t:Test) OPTIONAL MATCH (t)<-[:OF]-(r:Run) "
+        "DETACH DELETE r, t, k",
+        {"source": source, "target": target},
+    )
+
+
 def statuses(conn, source: str, target: str) -> dict[str, str]:
     return {
         r["id"]: r["status"]
