@@ -19,3 +19,6 @@ jobs:
       # The committed store must open and answer queries.
       - run: uv run querymem why R-INT-DIV > /dev/null
       - run: uv run querymem why PG-R-ROUND-FLOAT > /dev/null
+      # The real workload must run end to end. The numbers are reported, never asserted.
+      - run: uv run querymem eval workload/chinook
+      - run: uv run querymem eval workload/chinook --from postgres

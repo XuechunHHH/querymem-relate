@@ -173,6 +173,28 @@ def cmd_check(args) -> int:
     return _emit(result, 1 if verdict in ("block", "mismatch", "unverified") else 0)
 
 
+def cmd_eval(args) -> int:
+    from querymem_relate import workload
+
+    pair = find_pair(args.source, args.target)
+    if pair is None:
+        return _error("UNKNOWN_PAIR", f"No knowledge for {args.source} -> {args.target}.", f"Use one of: {', '.join(PAIRS)}.")
+    for engine in (pair.source, pair.target):
+        if not engines.available(engine):
+            return _error("ENGINE_UNAVAILABLE", f"The {engine} engine is not installed.", engines.install_hint(engine))
+    try:
+        report = workload.run(Path(args.workload), pair, Path(args.store))
+    except FileNotFoundError as e:
+        return _error("NO_WORKLOAD", str(e), "Pass a workload directory, for example workload/chinook.")
+    except engines.EngineError as e:
+        return _error("ENGINE_START_FAILED", str(e), e.fix)
+    except engines.SetupError as e:
+        return _error("SETUP_ERROR", str(e), "Check the workload fixture.")
+    out = Path(args.workload) / f"report.{workload.SUFFIX[pair.source]}.json"
+    out.write_text(json.dumps(jsonable(report), indent=2, default=str, ensure_ascii=False) + "\n")
+    return _emit({"headline": report["headline"], "totals": report["totals"], "report": str(out)})
+
+
 def cmd_why(args) -> int:
     try:
         conn = graph.connect(Path(args.store), read_only=True)
@@ -201,6 +223,11 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--to", dest="target", default="duckdb", choices=sorted({p.target for p in PAIRS.values()}), help="Target dialect (default: duckdb).")
     c.add_argument("--setup", help="File in the source dialect with the CREATE TABLE and INSERT statements the query needs.")
     c.set_defaults(fn=cmd_check)
+    e = sub.add_parser("eval", help="Run a query workload and report what plain transpile gets wrong.")
+    e.add_argument("workload", help="Workload directory, for example workload/chinook.")
+    e.add_argument("--from", dest="source", default="sqlite", choices=sorted({p.source for p in PAIRS.values()}))
+    e.add_argument("--to", dest="target", default="duckdb", choices=sorted({p.target for p in PAIRS.values()}))
+    e.set_defaults(fn=cmd_eval)
     w = sub.add_parser("why", help="Show the tests and runs behind a rule, trap, or gate.")
     w.add_argument("id")
     w.set_defaults(fn=cmd_why)

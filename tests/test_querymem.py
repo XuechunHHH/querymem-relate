@@ -534,3 +534,50 @@ def test_seed_keeps_store_when_an_engine_fails(tmp_path, capsys, monkeypatch):
     code, out = run(capsys, "--store", str(store), "seed")
     assert (code, out["error"]["code"]) == (2, "SEED_INCOMPLETE")
     assert store.read_bytes() == before
+
+
+# ---- workload (LLD-03) ---------------------------------------------------------------------------
+
+
+def test_parse_queries_reads_names_intents_and_sql():
+    from querymem_relate.workload import parse_queries
+
+    qs = parse_queries("-- name: a\n-- intent: first\nSELECT 1;\n\n-- name: b\n-- intent: second\nSELECT\n  2;\n")
+    assert [(q.name, q.intent, q.sql) for q in qs] == [("a", "first", "SELECT 1"), ("b", "second", "SELECT\n  2")]
+
+
+def test_bucket_rules():
+    from querymem_relate.differential import DiffResult
+    from querymem_relate.workload import bucket
+
+    P, M, T, S = (DiffResult(v) for v in ("PASS", "MISMATCH", "TARGET_ERROR", "SOURCE_ERROR"))
+    assert bucket(P, P, [], [], []) == "correct"
+    assert bucket(P, M, ["R"], [], []) == "broken_by_querymem"
+    assert bucket(M, P, ["R"], [], []) == "silent_drift_fixed_by_rule"
+    assert bucket(M, P, [], [], []) == "silent_drift_fixed_by_types"
+    assert bucket(M, M, [], ["T"], []) == "silent_drift_explained"
+    assert bucket(M, M, [], [], []) == "silent_drift_unexplained"
+    assert bucket(T, M, [], [], ["G"]) == "loud_failure_explained"
+    assert bucket(S, S, [], [], []) == "invalid_query"
+
+
+def test_eval_on_a_small_workload(store, capsys, tmp_path):
+    import shutil
+
+    w = tmp_path / "mini"
+    shutil.copytree(Path(__file__).parent / "workload_mini", w)
+    code, out = run(capsys, "--store", str(store[0]), "eval", str(w))
+    assert code == 0
+    t = out["totals"]
+    assert (t["correct"], t["silent_drift_fixed_by_types"], t["silent_drift_fixed_by_rule"], t["invalid_query"]) == (1, 1, 1, 1)
+    report = json.loads((w / "report.sqlite.json").read_text())
+    assert {q["name"]: q["bucket"] for q in report["queries"]}["names_a_ci"] == "silent_drift_fixed_by_rule"
+
+
+@needs_pg
+def test_postgres_intervals_compare_like_duckdb():
+    with engines.executors("postgres", "duckdb") as (src, tgt):
+        q = "SELECT age(DATE '2026-01-01', DATE '1962-02-18'), interval '-1 day 02:03:04.5'"
+        assert src(q) == tgt(q)
+        # The session's interval style is untouched, so interval::text in checked SQL is unchanged.
+        assert src("SELECT CAST(INTERVAL '2 days' AS TEXT)") == [("2 days",)]

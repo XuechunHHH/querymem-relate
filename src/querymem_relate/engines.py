@@ -225,6 +225,7 @@ def _pg_session() -> Iterator:
                 admin.execute(f"CREATE SCHEMA {schema} AUTHORIZATION {PG_ROLE}")
         conn = psycopg.connect(dsn, autocommit=True)
         _load_json_as_text(conn)
+        _load_intervals_like_duckdb(conn)
         if not _pg_admin_dsn:
             conn.execute(f"CREATE SCHEMA {schema}")
         conn.execute(f"SET search_path TO {schema}")
@@ -248,6 +249,37 @@ def _load_json_as_text(conn) -> None:
 
     for name in ("json", "jsonb"):
         conn.adapters.register_loader(name, _JsonLoader)
+
+
+_PG_INTERVAL_PART = re.compile(r"([+-]?\d+) (year|mon|day)s?")
+_PG_INTERVAL_TIME = re.compile(r"([+-])?(\d+):(\d+):(\d+(?:\.\d+)?)$")
+
+
+def _load_intervals_like_duckdb(conn) -> None:
+    """psycopg turns '63 years 10 mons' into days with 365.25-day years, while DuckDB's driver uses
+    30-day months. Load Postgres intervals the DuckDB way, so equal intervals compare equal. The
+    month and day parts still fold together, as they do in DuckDB's timedelta.
+
+    It parses Postgres's default output style ('63 years 10 mons 11 days -04:05:06.5') and leaves
+    the session's intervalstyle alone, so interval::text in checked SQL is unchanged."""
+    import datetime
+
+    from psycopg.types.string import TextLoader
+
+    class _IntervalLoader(TextLoader):
+        def load(self, data):
+            text = super().load(data)
+            days = 0
+            for n, unit in _PG_INTERVAL_PART.findall(text):
+                days += int(n) * {"year": 360, "mon": 30, "day": 1}[unit]
+            td = datetime.timedelta(days=days)
+            if m := _PG_INTERVAL_TIME.search(text):
+                sign, h, mi, sec = m.groups()
+                t = datetime.timedelta(hours=int(h), minutes=int(mi), seconds=float(sec))
+                td += -t if sign == "-" else t
+            return td
+
+    conn.adapters.register_loader("interval", _IntervalLoader)
 
 
 def _pg_cleanup(conn, schema: str) -> None:
@@ -346,8 +378,8 @@ class Budget:
     statements: int = 0
 
     @classmethod
-    def new(cls) -> "Budget":
-        return cls(time.monotonic() + CHECK_TIMEOUT_S)
+    def new(cls, seconds: float | None = None) -> "Budget":
+        return cls(time.monotonic() + (CHECK_TIMEOUT_S if seconds is None else seconds))
 
     def next_timeout(self) -> float:
         self.statements += 1
@@ -433,7 +465,7 @@ def _run(conn, sql: str, dialect: str, budget: Budget) -> list[tuple]:
 
 
 @contextmanager
-def executors(source: str, target: str, setup: str = "") -> Iterator[tuple[Executor, Executor]]:
+def executors(source: str, target: str, setup: str = "", check_timeout: float | None = None) -> Iterator[tuple[Executor, Executor]]:
     """Yield (source_exec, target_exec), each with `setup` already run. Connections close and the
     Postgres schema is dropped when the block exits.
 
@@ -441,7 +473,7 @@ def executors(source: str, target: str, setup: str = "") -> Iterator[tuple[Execu
     Raises EngineError if an engine cannot start, and SetupError if setup fails.
     """
     src_engine, tgt_engine = ENGINES[source], ENGINES[target]
-    budget = Budget.new()
+    budget = Budget.new(check_timeout)  # an eval session passes a budget sized for all its queries
     with src_engine.session() as s, tgt_engine.session() as t:
         if setup.strip():
             try:
