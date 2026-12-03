@@ -187,6 +187,12 @@ def test_qualified_order_key_is_not_an_output_alias():
     assert order_keys(sqlglot.parse_one(q, read="postgres")) == []  # unknown, so whole rows in sequence
     assert order_keys(sqlglot.parse_one("SELECT a.name FROM a ORDER BY a.name")) == [0]
     assert order_keys(sqlglot.parse_one("SELECT name FROM a ORDER BY name")) == [0]
+    # Single table: a qualified key is that table's unqualified output column.
+    assert order_keys(sqlglot.parse_one("SELECT name, x FROM a ORDER BY a.name")) == [0]
+    assert order_keys(sqlglot.parse_one("SELECT name FROM a AS t ORDER BY t.name")) == [0]
+    # An output alias that only shares the name is not the key.
+    assert order_keys(sqlglot.parse_one("SELECT b.k AS name, b.name AS label FROM b ORDER BY b.name")) == [1]
+    assert order_keys(sqlglot.parse_one("SELECT k AS name FROM b ORDER BY b.name")) == []
 
 
 def test_target_limit_is_unverified(store, capsys, monkeypatch):

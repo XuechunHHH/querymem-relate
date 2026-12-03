@@ -65,8 +65,6 @@ PG_DANGEROUS_ROLES = ("pg_execute_server_program", "pg_read_server_files", "pg_w
 DISPLAY = {"sqlite": "SQLite", "postgres": "PostgreSQL", "duckdb": "DuckDB"}
 
 
-
-
 class EngineError(Exception):
     """The engine could not start or connect. `fix` tells the user what to do."""
 
@@ -81,8 +79,6 @@ class SetupError(Exception):
     def __init__(self, message: str, side: str):
         super().__init__(message)
         self.side = side
-
-
 
 
 def sanitize(message: object) -> str:

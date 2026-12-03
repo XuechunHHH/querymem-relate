@@ -81,7 +81,15 @@ def order_keys(stmt: exp.Expression, schema: dict | None = None, dialect: str | 
     if not isinstance(stmt, exp.Select) or any(isinstance(p, exp.Star) for p in stmt.expressions):
         return []
     names = [p.alias_or_name for p in stmt.expressions]
-    sqls = [(p.this if isinstance(p, exp.Alias) else p).sql() for p in stmt.expressions]
+    inner = [p.this if isinstance(p, exp.Alias) else p for p in stmt.expressions]
+    sqls = [e.sql() for e in inner]
+    # With exactly one table in FROM, an unqualified output column `name` is that table's column.
+    from_ = stmt.args.get("from_") or stmt.args.get("from")  # the key is "from_" in sqlglot 30
+    only = from_.this.alias_or_name if from_ and isinstance(from_.this, exp.Table) and not stmt.args.get("joins") else None
+
+    def same_column(k: exp.Column, e: exp.Expression) -> bool:
+        return isinstance(e, exp.Column) and e.name == k.name and (e.table == k.table or (not e.table and k.table == only))
+
     keys = []
     for o in order.expressions:
         k = o.this
@@ -89,9 +97,11 @@ def order_keys(stmt: exp.Expression, schema: dict | None = None, dialect: str | 
             keys.append(int(k.this) - 1)
         elif isinstance(k, exp.Column) and not k.table and k.name in names:
             keys.append(names.index(k.name))  # an unqualified name can be an output column
+        elif isinstance(k, exp.Column) and k.table and any(same_column(k, e) for e in inner):
+            # A qualified key (b.name) is an input column. It matches only an output that is the
+            # same column, never one that merely shares its name (a.name, or b.k AS name).
+            keys.append(next(i for i, e in enumerate(inner) if same_column(k, e)))
         elif k.sql() in sqls:
-            # A qualified key (b.name) is an input column: it matches only the same expression,
-            # never an output column that happens to share its name (a.name).
             keys.append(sqls.index(k.sql()))
         else:
             return []
