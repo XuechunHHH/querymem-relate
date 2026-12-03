@@ -87,9 +87,11 @@ def order_keys(stmt: exp.Expression, schema: dict | None = None, dialect: str | 
         k = o.this
         if isinstance(k, exp.Literal) and k.is_int and 1 <= int(k.this) <= len(names):
             keys.append(int(k.this) - 1)
-        elif isinstance(k, exp.Column) and k.name in names and (not k.table or names.count(k.name) == 1):
-            keys.append(names.index(k.name))
+        elif isinstance(k, exp.Column) and not k.table and k.name in names:
+            keys.append(names.index(k.name))  # an unqualified name can be an output column
         elif k.sql() in sqls:
+            # A qualified key (b.name) is an input column: it matches only the same expression,
+            # never an output column that happens to share its name (a.name).
             keys.append(sqls.index(k.sql()))
         else:
             return []

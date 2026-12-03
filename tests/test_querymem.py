@@ -172,6 +172,32 @@ def test_select_star_order_is_checked(store, capsys, tmp_path):
     assert (code, out["verdict"], out["verification"]["order_checked"]) == (0, "safe", True)
 
 
+def test_wide_exact_values_stay_distinct():
+    assert not rows_match([(10**30 + 1,)], [(10**30,)], strict=True)
+    assert not rows_match([(decimal.Decimal("1234567890123456789012345678.91"),)], [(decimal.Decimal("1234567890123456789012345678.9"),)])
+    assert rows_match([(decimal.Decimal("1.500"),)], [(decimal.Decimal("1.5"),)])
+
+
+def test_qualified_order_key_is_not_an_output_alias():
+    import sqlglot
+
+    from querymem_relate.convert import order_keys
+
+    q = "SELECT a.name, b.k FROM a JOIN b ON a.k = b.k ORDER BY b.name"
+    assert order_keys(sqlglot.parse_one(q, read="postgres")) == []  # unknown, so whole rows in sequence
+    assert order_keys(sqlglot.parse_one("SELECT a.name FROM a ORDER BY a.name")) == [0]
+    assert order_keys(sqlglot.parse_one("SELECT name FROM a ORDER BY name")) == [0]
+
+
+def test_target_limit_is_unverified(store, capsys, monkeypatch):
+    monkeypatch.setattr(engines, "MAX_RESULT_ROWS", 5)
+    # SQLite returns 0 rows (LIKE keeps É and é apart); DuckDB's ILIKE folds them and returns 10.
+    sql = "WITH RECURSIVE t(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM t WHERE x < 10) SELECT x FROM t WHERE 'É' LIKE 'é'"
+    code, out = run(capsys, "--store", str(store[0]), "check", sql)
+    assert (code, out["verdict"], out["verification"]["verdict"]) == (1, "unverified", "TARGET_ERROR")
+    assert "limit" in out["verification"]["note"]
+
+
 def test_order_checks_keys_not_ties():
     src = [(0, 1), (0, 2), (1, 3)]
     assert rows_match(src, [(0, 2), (0, 1), (1, 3)], order_keys=[0])  # ties may come back in any order

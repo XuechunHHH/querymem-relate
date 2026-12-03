@@ -39,6 +39,8 @@ import duckdb
 import sqlglot
 from sqlglot.tokens import TokenType
 
+from querymem_relate.differential import JsonText, ResourceLimit, StatementTimeout  # noqa: F401 - re-exported
+
 Executor = Callable[[str], list[tuple]]
 
 # Limits for untrusted SQL. One check (setup plus query, on both engines) shares CHECK_TIMEOUT_S.
@@ -63,8 +65,6 @@ PG_DANGEROUS_ROLES = ("pg_execute_server_program", "pg_read_server_files", "pg_w
 DISPLAY = {"sqlite": "SQLite", "postgres": "PostgreSQL", "duckdb": "DuckDB"}
 
 
-class JsonText(str):
-    """A json or jsonb value, kept as text so it stays distinct from SQL NULL and from plain text."""
 
 
 class EngineError(Exception):
@@ -83,12 +83,6 @@ class SetupError(Exception):
         self.side = side
 
 
-class StatementTimeout(Exception):
-    pass
-
-
-class ResourceLimit(Exception):
-    """Checked SQL hit a statement-count or result-size limit."""
 
 
 def sanitize(message: object) -> str:

@@ -34,6 +34,21 @@ TARGET_ERROR = "TARGET_ERROR"
 
 FLOAT_DIGITS = 15  # a double carries 15 to 17 significant digits; 15 always round-trips
 
+
+class JsonText(str):
+    """A json or jsonb value, kept as text so it stays distinct from SQL NULL and from plain text."""
+
+
+class StatementTimeout(Exception):
+    """A statement or a whole check ran past its deadline."""
+
+
+class ResourceLimit(Exception):
+    """Checked SQL hit a statement-count or result-size limit."""
+
+
+LIMIT_ERRORS = (StatementTimeout, ResourceLimit)
+
 Executor = Callable[[str], list[tuple]]
 
 
@@ -45,7 +60,13 @@ class Approx:
 
 
 def _canon(d: decimal.Decimal) -> decimal.Decimal:
-    return decimal.Decimal(0) if d == 0 else d.normalize()
+    """Strip trailing zeros without rounding: normalize() rounds to the context precision (28
+    digits by default), which would make 10**30 + 1 equal 10**30."""
+    if d == 0:
+        return decimal.Decimal(0)
+    with decimal.localcontext() as ctx:
+        ctx.prec = max(len(d.as_tuple().digits), 1)
+        return d.normalize()
 
 
 def _round(d: decimal.Decimal) -> decimal.Decimal:
@@ -101,8 +122,6 @@ class Tagged:
 
 
 def normalize_value(v: Any, strict: bool = False) -> Any:
-    from querymem_relate.engines import JsonText  # engines imports nothing from here
-
     if v is None:
         return None
     if isinstance(v, JsonText):
@@ -118,7 +137,7 @@ def normalize_value(v: Any, strict: bool = False) -> Any:
         d = decimal.Decimal(v)
         return _nonfinite(d) or _canon(d)
     if isinstance(v, (dict, list)):
-        return json.dumps(_json_canon(v), sort_keys=True, separators=(",", ":"))
+        return json.dumps(_json_canon(v), sort_keys=True, separators=(",", ":"), default=str)
     if isinstance(v, datetime.datetime):
         s = v.isoformat(sep=" ")
         if strict:
@@ -223,6 +242,7 @@ class DiffResult:
     verdict: str
     source: Any = None
     target: Any = None
+    limited: bool = False  # an error side hit a time or size limit, so nothing was compared
 
 
 def differential_check(
@@ -239,11 +259,11 @@ def differential_check(
     try:
         src = source_exec(source_sql)
     except Exception as e:  # noqa: BLE001
-        return DiffResult(SOURCE_ERROR, source=str(e))
+        return DiffResult(SOURCE_ERROR, source=str(e), limited=isinstance(e, LIMIT_ERRORS))
     try:
         tgt = target_exec(target_sql)
     except Exception as e:  # noqa: BLE001
-        return DiffResult(TARGET_ERROR, source=src, target=str(e))
+        return DiffResult(TARGET_ERROR, source=src, target=str(e), limited=isinstance(e, LIMIT_ERRORS))
     if execute_only:
         return DiffResult(PASS, source=src, target=tgt)
     return DiffResult(PASS if rows_match(src, tgt, order_keys=order_keys, strict=strict) else MISMATCH, source=src, target=tgt)
