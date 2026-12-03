@@ -1,6 +1,7 @@
 """The Relate store: knowledge nodes, the tests that check them, and the runs that prove them.
 
-    (:Rule|:Trap|:Gate {id, summary, status})
+    (:Rule|:Trap|:Gate {id, summary, status, source, target})
+    (:Rule|:Trap|:Gate)-[:FROM]->(:Dialect {name}), (:Rule|:Trap|:Gate)-[:TO]->(:Dialect)
     (:Test {id, sql, setup, target_sql})-[:CHECKS]->(:Rule|:Trap|:Gate)
     (:Run {kind, verdict, source_result, target_result, engines, at})-[:OF]->(:Test)
     (:Rule)-[:WARNS]->(:Trap)
@@ -30,7 +31,7 @@ def reset(path: Path = DEFAULT_STORE):
     if path.exists():
         path.unlink()
     conn = connect(path)
-    for label in (*LABELS, "Test"):
+    for label in (*LABELS, "Test", "Dialect"):
         conn.execute(f"CREATE CONSTRAINT {label.lower()}_id IF NOT EXISTS FOR (n:{label}) REQUIRE n.id IS UNIQUE")
     return conn
 
@@ -39,11 +40,17 @@ def _json(v) -> str:
     return json.dumps(v, default=str)
 
 
-def add_knowledge(conn, label: str, id: str, summary: str, status: str, **props) -> None:
+def add_dialect(conn, name: str) -> None:
+    conn.execute("MERGE (:Dialect {id: $name, name: $name})", {"name": name})
+
+
+def add_knowledge(conn, label: str, id: str, summary: str, status: str, source: str, target: str, **props) -> None:
     assert label in LABELS
     conn.execute(
-        f"CREATE (k:{label} {{id: $id, summary: $summary, status: $status}}) SET k += $props",
-        {"id": id, "summary": summary, "status": status, "props": props},
+        f"MATCH (s:Dialect {{id: $source}}), (t:Dialect {{id: $target}}) "
+        f"CREATE (k:{label} {{id: $id, summary: $summary, status: $status, source: $source, target: $target}})"
+        "-[:FROM]->(s), (k)-[:TO]->(t) SET k += $props",
+        {"id": id, "summary": summary, "status": status, "source": source, "target": target, "props": props},
     )
 
 
@@ -66,8 +73,19 @@ def link_warns(conn, rule_id: str, trap_id: str) -> None:
     conn.execute("MATCH (r:Rule {id: $r}), (t:Trap {id: $t}) CREATE (r)-[:WARNS]->(t)", {"r": rule_id, "t": trap_id})
 
 
-def statuses(conn) -> dict[str, str]:
-    return {r["id"]: r["status"] for r in conn.execute("MATCH (k) WHERE k:Rule OR k:Trap OR k:Gate RETURN k.id AS id, k.status AS status")}
+def statuses(conn, source: str, target: str) -> dict[str, str]:
+    return {
+        r["id"]: r["status"]
+        for r in conn.execute(
+            "MATCH (s:Dialect {id: $source})<-[:FROM]-(k)-[:TO]->(t:Dialect {id: $target}) RETURN k.id AS id, k.status AS status",
+            {"source": source, "target": target},
+        )
+    }
+
+
+def has_dialects(conn) -> bool:
+    """False for a store seeded before dialect pairs existed."""
+    return bool(conn.execute("MATCH (d:Dialect) RETURN count(d) AS n").data()[0]["n"])
 
 
 def evidence(conn, ids: list[str]) -> dict[str, dict]:
@@ -95,7 +113,8 @@ def proof(conn, id: str) -> dict | None:
     head = conn.execute(
         "MATCH (k {id: $id}) WHERE k:Rule OR k:Trap OR k:Gate "
         "OPTIONAL MATCH (k)-[:WARNS]->(w:Trap) "
-        "RETURN labels(k)[0] AS kind, k.summary AS summary, k.status AS status, collect(w.id) AS warns",
+        "RETURN labels(k)[0] AS kind, k.source AS source, k.target AS target, k.summary AS summary, "
+        "k.status AS status, collect(w.id) AS warns",
         {"id": id},
     ).data()
     if not head:

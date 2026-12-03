@@ -1,29 +1,39 @@
 """`querymem seed | check | why`. Every command prints one JSON object, so agents can parse it.
 
-Exit codes: 0 ok, 1 the query is blocked or the engines disagree, 2 bad input.
+Exit codes: 0 ok; 1 the query is blocked, the engines disagree, or the query could not be verified;
+2 bad input or an engine that cannot run.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
 import sqlglot
 
-from querymem_relate import graph
-from querymem_relate.convert import convert
-from querymem_relate.differential import PASS, SOURCE_ERROR, differential_check
-from querymem_relate.engines import executors
-from querymem_relate.knowledge import RULES
-from querymem_relate.seed import seed
+from querymem_relate import engines, graph
+from querymem_relate.convert import convert, parse
+from querymem_relate.differential import (
+    PASS,
+    SOURCE_ERROR,
+    TARGET_ERROR,
+    DiffResult,
+    differential_check,
+    jsonable,
+)
+from querymem_relate.knowledge import PAIRS
+from querymem_relate.knowledge import pair as find_pair
+from querymem_relate.seed import SeedIncomplete, seed, unavailable_pairs
 
 MAX_ROWS = 20  # rows of each result shown in output, to keep it small for agent context
+MISSING_RELATION = re.compile(r'relation "[^"]+" does not exist|no such table|Table with name \S+ does not exist', re.IGNORECASE)
 
 
 def _emit(obj: dict, code: int = 0) -> int:
-    print(json.dumps(obj, indent=2, default=str))
+    print(json.dumps(jsonable(obj), indent=2, default=str, allow_nan=False, ensure_ascii=False))
     return code
 
 
@@ -32,40 +42,112 @@ def _error(code: str, message: str, fix: str) -> int:
 
 
 def cmd_seed(args) -> int:
-    return _emit(seed(Path(args.store)))
+    missing = unavailable_pairs()
+    if missing and not args.allow_partial:
+        engines_missing = sorted({e for name in missing for e in name.split("->") if not engines.available(e)})
+        return _error(
+            "SEED_INCOMPLETE",
+            f"The {', '.join(engines_missing)} engine is not installed, so seeding would drop the "
+            f"{', '.join(missing)} knowledge from the store.",
+            f"{next(iter(missing.values()))} Or pass --allow-partial to seed only the installed pairs.",
+        )
+    try:
+        return _emit(seed(Path(args.store), allow_partial=args.allow_partial))
+    except SeedIncomplete as e:
+        skipped = {n: p for n, p in e.report["pairs"].items() if "skipped" in p}
+        name, info = next(iter(skipped.items()))
+        return _error(
+            "SEED_INCOMPLETE",
+            f"{name} could not be seeded ({info['skipped']}). The store was not changed.",
+            f"{info['fix']} Or pass --allow-partial to seed only the pairs that work.",
+        )
+
+
+EXAMPLE_SETUP = {"sqlite": "examples/orders.sql", "postgres": "examples/products.pg.sql"}
 
 
 def cmd_check(args) -> int:
-    setup = Path(args.setup).read_text() if args.setup else ""
+    pair = find_pair(args.source, args.target)
+    if pair is None:
+        return _error("UNKNOWN_PAIR", f"No knowledge for {args.source} -> {args.target}.", f"Use one of: {', '.join(PAIRS)}.")
+    try:
+        setup = Path(args.setup).read_text() if args.setup else ""
+    except OSError as e:
+        example = EXAMPLE_SETUP.get(pair.source, "a .sql file")
+        return _error("SETUP_NOT_FOUND", f"Cannot read --setup file {args.setup}: {e.strerror}.", f"Pass a path to a SQL file, for example {example}.")
+    try:
+        parse(setup, pair.source)
+    except sqlglot.errors.SqlglotError as e:
+        return _error("SETUP_ERROR", f"The --setup file does not parse: {str(e).splitlines()[0]}", f"Pass valid {engines.DISPLAY[pair.source]} SQL in --setup.")
+    for engine in (pair.source, pair.target):
+        if not engines.available(engine):
+            return _error("ENGINE_UNAVAILABLE", f"The {engine} engine is not installed.", engines.install_hint(engine))
     try:
         conn = graph.connect(Path(args.store), read_only=True)
     except FileNotFoundError as e:
         return _error("NO_STORE", str(e), "Run `querymem seed`.")
-    status = graph.statuses(conn)
-    trusted = [r for r in RULES if status.get(r.id) == "trusted"]
+    status = graph.statuses(conn, pair.source, pair.target)
+    if not status:
+        legacy = not graph.has_dialects(conn)
+        conn.close()
+        if legacy:
+            return _error("NO_PAIR_KNOWLEDGE", "The store predates dialect pairs.", "Run `querymem seed` to rebuild it.")
+        return _error(
+            "NO_PAIR_KNOWLEDGE",
+            f"The store has no knowledge for {pair.name}.",
+            f"Restore the committed store (`git checkout {graph.DEFAULT_STORE}`), or install the engine and run `querymem seed`.",
+        )
+    trusted = [r for r in pair.rules if status.get(r.id) == "trusted"]
     try:
-        conv = convert(args.sql, setup, rules=trusted)
+        conv = convert(args.sql, pair, setup, rules=trusted)
     except sqlglot.errors.SqlglotError as e:
-        return _error("PARSE_ERROR", str(e).splitlines()[0], "Pass valid SQLite SQL.")
+        conn.close()
+        return _error("PARSE_ERROR", str(e).splitlines()[0], f"Pass valid {engines.DISPLAY[pair.source]} SQL.")
 
     traps = [t for t in conv.traps if status.get(t) == "confirmed"]
     gates = [g for g in conv.gates if status.get(g) == "confirmed"]
     ev = graph.evidence(conn, conv.rules + traps + gates)
     conn.close()
 
-    src, tgt = executors(setup)
-    diff = differential_check(src, tgt, args.sql, conv.target_sql)
-    verification = {"verdict": diff.verdict}
+    try:
+        with engines.executors(pair.source, pair.target, setup) as (src, tgt):
+            diff = differential_check(src, tgt, args.sql, conv.target_sql, order_keys=conv.order_keys, strict=pair.strict_types)
+    except engines.EngineError as e:
+        return _error("ENGINE_START_FAILED", str(e), e.fix)
+    except engines.SetupError as e:
+        if not (e.side == pair.target and gates):
+            fix = (
+                "Fix the --setup file so it runs on the source engine."
+                if e.side == pair.source
+                else f"The setup ran on {engines.DISPLAY[pair.source]} but not on {engines.DISPLAY[pair.target]}: it uses a construct with no {engines.DISPLAY[pair.target]} equivalent."
+            )
+            return _error("SETUP_ERROR", str(e), fix)
+        # A gate in the setup DDL is why the target rejected it. Report the block, not a setup bug.
+        diff = DiffResult(TARGET_ERROR, target=str(e))
+    except Exception as e:  # noqa: BLE001 - keep the JSON contract for anything an engine raises
+        return _error("ENGINE_ERROR", engines.sanitize(e), "Report this with the query and setup that caused it.")
+
+    verification = {
+        "verdict": diff.verdict,
+        "ordered": conv.order_keys is not None,
+        "order_checked": conv.order_keys is not None,
+    }
     if diff.verdict == SOURCE_ERROR:
-        verification["note"] = "The query did not run on SQLite. Pass --setup with the tables it reads."
+        verification["error"] = engines.sanitize(diff.source)
+        if MISSING_RELATION.search(str(diff.source)):
+            verification["note"] = "The query reads a table that does not exist. Pass --setup with the tables it reads."
+        else:
+            verification["note"] = f"The query failed on {pair.source}, so the conversion could not be verified."
     else:
         for side in ("source", "target"):
             val = getattr(diff, side)
-            verification[side] = val[:MAX_ROWS] if isinstance(val, list) else val
+            verification[side] = val[:MAX_ROWS] if isinstance(val, list) else engines.sanitize(val)
 
     if gates:
         verdict = "block"
-    elif diff.verdict not in (PASS, SOURCE_ERROR):
+    elif diff.verdict == SOURCE_ERROR:
+        verdict = "unverified"
+    elif diff.verdict != PASS:
         verdict = "mismatch"
     elif traps:
         verdict = "warn"
@@ -75,6 +157,7 @@ def cmd_check(args) -> int:
         verdict = "safe"
 
     result = {
+        "pair": pair.name,
         "verdict": verdict,
         "target_sql": conv.target_sql,
         "plain_sqlglot_sql": conv.naive_sql,
@@ -84,7 +167,7 @@ def cmd_check(args) -> int:
         "verification": verification,
         "next": "Run `querymem why <id>` to see the tests and runs behind any rule, trap, or gate.",
     }
-    return _emit(result, 1 if verdict in ("block", "mismatch") else 0)
+    return _emit(result, 1 if verdict in ("block", "mismatch", "unverified") else 0)
 
 
 def cmd_why(args) -> int:
@@ -100,19 +183,30 @@ def cmd_why(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="querymem", description="SQLite -> DuckDB migration checks backed by a Relate graph of proofs.")
+    ap = argparse.ArgumentParser(prog="querymem", description="SQL migration checks backed by a Relate graph of proofs.")
     ap.add_argument("--store", default=str(graph.DEFAULT_STORE), help="Relate store file (default: %(default)s)")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("seed", help="Verify the built-in knowledge on both engines and rebuild the store.").set_defaults(fn=cmd_seed)
-    c = sub.add_parser("check", help="Convert one SQLite query to DuckDB and verify it.")
+    s = sub.add_parser("seed", help="Verify the built-in knowledge on the real engines and rebuild the store.")
+    s.add_argument("--allow-partial", action="store_true", help="Seed even if an engine is missing, dropping that pair's knowledge.")
+    s.set_defaults(fn=cmd_seed)
+    c = sub.add_parser("check", help="Convert one query to DuckDB and verify it on both engines.")
     c.add_argument("sql")
-    c.add_argument("--setup", help="SQLite file with the CREATE TABLE and INSERT statements the query needs.")
+    c.add_argument(
+        "--from", dest="source", default="sqlite", choices=sorted({p.source for p in PAIRS.values()}),
+        help="Source dialect (default: sqlite). postgres needs `uv sync --extra postgres`.",
+    )
+    c.add_argument("--to", dest="target", default="duckdb", choices=sorted({p.target for p in PAIRS.values()}), help="Target dialect (default: duckdb).")
+    c.add_argument("--setup", help="File in the source dialect with the CREATE TABLE and INSERT statements the query needs.")
     c.set_defaults(fn=cmd_check)
     w = sub.add_parser("why", help="Show the tests and runs behind a rule, trap, or gate.")
     w.add_argument("id")
     w.set_defaults(fn=cmd_why)
     args = ap.parse_args(argv)
-    return args.fn(args)
+    engines.install_signal_handlers()
+    try:
+        return args.fn(args)
+    except KeyboardInterrupt:
+        return _emit({"error": {"code": "INTERRUPTED", "message": "Interrupted.", "fix": "Run the command again."}}, 130)
 
 
 if __name__ == "__main__":

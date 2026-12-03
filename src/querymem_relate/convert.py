@@ -1,4 +1,4 @@
-"""SQLite -> DuckDB conversion: sqlglot transpile plus the rules, traps, and gates in knowledge.py."""
+"""Conversion for one dialect pair: sqlglot transpile plus the pair's rules, traps, and gates."""
 
 from __future__ import annotations
 
@@ -9,9 +9,10 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.annotate_types import annotate_types
 from sqlglot.optimizer.qualify import qualify
+from sqlglot.optimizer.scope import traverse_scope
 
-from querymem_relate.engines import SOURCE, TARGET, schema_from_setup
-from querymem_relate.knowledge import GATES, RULES, TRAPS, Rule
+from querymem_relate.engines import schema_from_setup
+from querymem_relate.knowledge import Pair, Rule
 
 # sqlglot logs a warning when it drops an unsupported construct. The gates report those instead.
 logging.getLogger("sqlglot").setLevel(logging.ERROR)
@@ -24,33 +25,100 @@ class Conversion:
     rules: list[str] = field(default_factory=list)
     traps: list[str] = field(default_factory=list)
     gates: list[str] = field(default_factory=list)
+    # Result columns of the last statement's top-level ORDER BY. None: no ORDER BY, so rows compare
+    # as a multiset. []: ORDER BY on something that is not a result column, so order is not checked.
+    order_keys: list[int] | None = None
 
 
-def naive(sql: str) -> str:
-    return ";\n".join(sqlglot.transpile(sql, read=SOURCE, write=TARGET))
+def naive(sql: str, pair: Pair) -> str:
+    return ";\n".join(sqlglot.transpile(sql, read=pair.source, write=pair.target))
 
 
-def _typed(stmt: exp.Expression, schema: dict) -> exp.Expression:
+def parse(sql: str, dialect: str) -> list[exp.Expression]:
+    """Parsed statements, without the None that sqlglot returns for an empty statement (`;;`)."""
+    return [s for s in sqlglot.parse(sql, read=dialect) if s is not None] if sql.strip() else []
+
+
+def _mark_declared_types(stmt: exp.Expression, schema: dict) -> None:
+    """Record the setup-declared type on each column that reads a base table. sqlglot's annotated
+    type also covers subquery and CTE columns, which it types by its own rules, not the engine's."""
+    try:
+        scopes = traverse_scope(stmt)
+    except Exception:  # noqa: BLE001 - no scope information just means no declared types
+        return
+    for scope in scopes:
+        for col in scope.columns:
+            source = scope.sources.get(col.table)
+            if isinstance(source, exp.Table) and source.name in schema:
+                declared = schema[source.name].get(col.name)
+                if declared:
+                    col.meta["declared_type"] = declared
+
+
+def _typed(stmt: exp.Expression, schema: dict, dialect: str) -> exp.Expression:
     """Annotate types. Column types need qualified columns, which need the schema."""
     if schema:
         try:
-            stmt = qualify(stmt, schema=schema, dialect=SOURCE, quote_identifiers=False, expand_stars=False)
+            stmt = qualify(stmt, schema=schema, dialect=dialect, quote_identifiers=False, expand_stars=False)
+            _mark_declared_types(stmt, schema)
         except Exception:  # noqa: BLE001 - an unknown table just means columns stay untyped
             pass
     return annotate_types(stmt, schema=schema or None)
 
 
-def convert(sql: str, setup: str = "", rules: list[Rule] | None = None) -> Conversion:
+def order_keys(stmt: exp.Expression, schema: dict | None = None, dialect: str | None = None) -> list[int] | None:
+    """Indexes of the result columns a top-level ORDER BY sorts on. [] when they cannot be found,
+    which makes the comparison check whole rows in sequence."""
+    order = stmt.args.get("order")
+    if not order:
+        return None
+    if isinstance(stmt, exp.Select) and any(isinstance(p, exp.Star) for p in stmt.expressions) and schema:
+        try:  # SELECT * ORDER BY s: expand the star from the setup schema to find s
+            stmt = qualify(stmt.copy(), schema=schema, dialect=dialect, quote_identifiers=False, expand_stars=True)
+            order = stmt.args.get("order")
+        except Exception:  # noqa: BLE001
+            return []
+    if not isinstance(stmt, exp.Select) or any(isinstance(p, exp.Star) for p in stmt.expressions):
+        return []
+    names = [p.alias_or_name for p in stmt.expressions]
+    sqls = [(p.this if isinstance(p, exp.Alias) else p).sql() for p in stmt.expressions]
+    keys = []
+    for o in order.expressions:
+        k = o.this
+        if isinstance(k, exp.Literal) and k.is_int and 1 <= int(k.this) <= len(names):
+            keys.append(int(k.this) - 1)
+        elif isinstance(k, exp.Column) and k.name in names and (not k.table or names.count(k.name) == 1):
+            keys.append(names.index(k.name))
+        elif k.sql() in sqls:
+            keys.append(sqls.index(k.sql()))
+        else:
+            return []
+    return keys
+
+
+def convert(sql: str, pair: Pair, setup: str = "", rules: list[Rule] | None = None) -> Conversion:
     """Convert `sql`. `rules` restricts which rewrites apply (seed uses this to test one rule)."""
-    rules = RULES if rules is None else rules
-    schema = schema_from_setup(setup)
-    upper = sql.upper()
-    out = Conversion(target_sql="", naive_sql=naive(sql))
-    out.gates = [g.id for g in GATES if g.keyword in upper]
+    rules = pair.rules if rules is None else rules
+    schema = schema_from_setup(setup, pair.source)
+    out = Conversion(target_sql="", naive_sql=naive(sql, pair))
+    parsed = parse(sql, pair.source)
+    out.order_keys = order_keys(parsed[-1], schema, pair.source) if parsed else None
+
+    # The schema usually comes from --setup, so gates and column-type traps check it too.
+    ddl_nodes = [n for s in parse(setup, pair.source) for n in s.walk()]
+    for gate in pair.gates:
+        if any(gate.match(n) for n in ddl_nodes):
+            out.gates.append(gate.id)
+    for trap in pair.traps:
+        if trap.ddl and any(trap.match(n) for n in ddl_nodes):
+            out.traps.append(trap.id)
 
     statements = []
-    for stmt in sqlglot.parse(sql, read=SOURCE):
-        stmt = _typed(stmt, schema)
+    for stmt in parsed:
+        for gate in pair.gates:
+            if gate.id not in out.gates and any(gate.match(n) for n in stmt.walk()):
+                out.gates.append(gate.id)
+        stmt = _typed(stmt, schema, pair.source)
         for rule in rules:
             def apply(node, rule=rule):
                 if rule.match(node):
@@ -60,9 +128,9 @@ def convert(sql: str, setup: str = "", rules: list[Rule] | None = None) -> Conve
                 return node
 
             stmt = stmt.transform(apply)
-        for trap in TRAPS:
+        for trap in pair.traps:
             if trap.id not in out.traps and any(trap.match(n) for n in stmt.walk()):
                 out.traps.append(trap.id)
-        statements.append(stmt.sql(dialect=TARGET))
+        statements.append(stmt.sql(dialect=pair.target))
     out.target_sql = ";\n".join(statements)
     return out

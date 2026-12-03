@@ -5,76 +5,500 @@ from pathlib import Path
 import pytest
 from sqlglot import exp
 
-from querymem_relate import cli, seed as seed_mod
+from querymem_relate import cli, engines, graph
+from querymem_relate import seed as seed_mod
 from querymem_relate.differential import normalize_value, rows_match
-from querymem_relate.knowledge import RULES, Rule, Test
+from querymem_relate.knowledge import PAIRS, Pair, Rule, Test
 
-EXAMPLE = Path(__file__).parent.parent / "examples" / "orders.sql"
+EXAMPLES = Path(__file__).parent.parent / "examples"
+SQLITE = PAIRS["sqlite->duckdb"]
+needs_pg = pytest.mark.skipif(not engines.available("postgres"), reason="uv sync --extra postgres")
+
+
+def _reject_nan(c):
+    raise ValueError(f"non-standard JSON constant {c}")
 
 
 @pytest.fixture(scope="module")
 def store(tmp_path_factory):
     path = tmp_path_factory.mktemp("store") / "q.rl"
-    report = seed_mod.seed(path)
-    return path, report
+    return path, seed_mod.seed(path)
 
 
 def run(capsys, *argv):
     code = cli.main(list(argv))
-    return code, json.loads(capsys.readouterr().out)
+    return code, json.loads(capsys.readouterr().out, parse_constant=_reject_nan)
+
+
+# ---- comparison ---------------------------------------------------------------------------------
 
 
 def test_normalize_folds_representation_only():
-    assert normalize_value(1) is True
-    assert normalize_value(3.0) == normalize_value(decimal.Decimal("3"))
+    assert normalize_value(True) == normalize_value(1) == normalize_value(decimal.Decimal("1.000"))
     assert normalize_value(2) != normalize_value(3)
     assert rows_match([(1, "a"), (2, "b")], [(2, "b"), (True, "a")])
 
 
-def test_seed_verifies_every_item(store):
-    _, report = store
+def test_float_matches_exact_numeric_to_15_digits():
+    # Postgres avg(int) is numeric, DuckDB's is a double.
+    assert rows_match([(decimal.Decimal("1.66666666666666666667"),)], [(1.6666666666666667,)])
+    assert rows_match([(decimal.Decimal("0E-20"),)], [(0.0,)])
+    # Two exact values must be equal, so DECIMAL(18,3) rounding is still a mismatch.
+    assert not rows_match([(decimal.Decimal("1.23456"),)], [(decimal.Decimal("1.235"),)])
+
+
+def test_nan_and_json_compare_by_value():
+    assert rows_match([(float("nan"),)], [(float("nan"),)])
+    assert rows_match([(decimal.Decimal("NaN"),)], [(float("nan"),)])
+    assert rows_match([({"b": 1, "a": 2},)], [({"a": 2, "b": 1},)])
+
+
+def test_exact_values_match_regardless_of_order():
+    assert rows_match([(1234567890123456,), (1234567890123457,)], [(1234567890123457,), (1234567890123456,)])
+    # An integer that turns into a lossy double is a real change.
+    assert not rows_match([(9007199254740993,)], [(9007199254740992.0,)])
+    assert rows_match([(2,)], [(2.0,)])
+
+
+def test_json_numbers_and_nan_text():
+    assert rows_match([({"a": 2},)], [({"a": 2.0},)])
+    assert rows_match([({"a": 10**20},)], [({"a": 1e20},)])
+    assert not rows_match([("NaN",)], [(float("nan"),)])
+
+
+def test_timeouts_for_embedded_engines(monkeypatch):
+    monkeypatch.setattr(engines, "STATEMENT_TIMEOUT_S", 0.5)
+    with engines.executors("sqlite", "duckdb") as (src, tgt):
+        with pytest.raises(engines.StatementTimeout):
+            src("WITH RECURSIVE r(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM r) SELECT count(*) FROM r")
+        with pytest.raises(engines.StatementTimeout):
+            tgt("SELECT sum(a.range * b.range) FROM range(300000) a, range(300000) b")
+        assert src("SELECT 1") == [(1,)]  # the connection still works after a timeout
+
+
+def test_sanitize_hides_local_paths():
+    import tempfile
+
+    msg = f'Cannot access directory "{Path.home()}/.duckdb/x" in {tempfile.gettempdir()}/y'
+    out = engines.sanitize(msg)
+    assert str(Path.home()) not in out and tempfile.gettempdir() not in out
+
+
+def test_null_compares_only_to_null():
+    for other in (0, 0.0, float("nan"), "None", ""):
+        assert not rows_match([(None,)], [(other,)]), other
+    assert not rows_match([(None, 1)], [(1, None)])
+    assert rows_match([(None,)], [(None,)])
+
+
+def test_json_integers_stay_exact():
+    J = engines.JsonText
+    assert not rows_match([(J('{"id": 12345678901234567}'),)], [(J('{"id": 1.2345678901234568e+16}'),)])
+    assert rows_match([(J('{"a": 2, "b": 1}'),)], [(J('{"b":1,"a":2.0}'),)])
+
+
+def test_json_is_not_null_or_text():
+    J = engines.JsonText
+    assert not rows_match([(J("null"),)], [(None,)])
+    assert not rows_match([(J('"a"'),)], [("a",)])
+
+
+def test_strict_types_keep_bool_date_bytes_apart():
+    import datetime as dt
+
+    cases = [(True, 1), (dt.date(2024, 1, 1), dt.datetime(2024, 1, 1)), (b"hi", "hi")]
+    for a, b in cases:
+        assert rows_match([(a,)], [(b,)]), (a, b)  # loose, for SQLite
+        assert not rows_match([(a,)], [(b,)], strict=True), (a, b)
+
+
+def test_unknown_order_keys_compare_whole_rows():
+    assert not rows_match([(1,), (2,)], [(2,), (1,)], order_keys=[])
+    assert rows_match([(1,), (2,)], [(2,), (1,)])
+
+
+def test_check_budget_and_statement_cap(monkeypatch):
+    monkeypatch.setattr(engines, "CHECK_TIMEOUT_S", 1.0)
+    with engines.executors("sqlite", "duckdb") as (src, _tgt):
+        slow = "WITH RECURSIVE r(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM r WHERE x < 3000000) SELECT count(*) FROM r"
+        with pytest.raises(engines.StatementTimeout):
+            src(";".join([slow] * 10))
+    monkeypatch.setattr(engines, "MAX_STATEMENTS", 3)
+    with engines.executors("sqlite", "duckdb") as (src, _tgt):
+        with pytest.raises(engines.ResourceLimit):
+            src("SELECT 1; SELECT 2; SELECT 3; SELECT 4")
+
+
+def test_result_size_cap(monkeypatch):
+    monkeypatch.setattr(engines, "MAX_RESULT_ROWS", 100)
+    with engines.executors("sqlite", "duckdb") as (_src, tgt):
+        with pytest.raises(engines.ResourceLimit):
+            tgt("SELECT * FROM range(1000)")
+
+
+def test_duckdb_spills_to_a_private_capped_dir():
+    with engines.executors("sqlite", "duckdb") as (_src, tgt):
+        spill, cap = tgt("SELECT current_setting('temp_directory'), current_setting('max_temp_directory_size')")[0]
+        assert "querymem-duckdb-" in spill and Path(spill).is_dir()
+        assert cap.startswith(("1.0 GiB", "953.6 MiB", "1GB", "1.0GB")) or "GiB" in cap or "MiB" in cap
+    assert not Path(spill).exists()
+
+
+def test_empty_statements_do_not_crash(store, capsys, tmp_path):
+    (tmp_path / "e.sql").write_text("CREATE TABLE t(x INT);; INSERT INTO t VALUES (1);")
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT x FROM t;;", "--setup", str(tmp_path / "e.sql"))
+    assert (code, out["verdict"]) == (0, "safe")
+
+
+def test_setup_that_does_not_parse(store, capsys, tmp_path):
+    (tmp_path / "bad.sql").write_text("CREATE TABLE t(i INT;")
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT 1", "--setup", str(tmp_path / "bad.sql"))
+    assert (code, out["error"]["code"]) == (2, "SETUP_ERROR")
+
+
+def test_seed_cleans_temp_store_on_failure(tmp_path, monkeypatch):
+    def boom(*_a, **_k):
+        raise ValueError("matcher bug")
+
+    monkeypatch.setattr(seed_mod, "seed_pair", boom)
+    with pytest.raises(ValueError):
+        seed_mod.seed(tmp_path / "q.rl", {"sqlite->duckdb": SQLITE})
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_select_star_order_is_checked(store, capsys, tmp_path):
+    (tmp_path / "o.sql").write_text("CREATE TABLE t(n INT, s TEXT); INSERT INTO t VALUES (1, 'a'), (2, 'b');")
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT * FROM t ORDER BY s", "--setup", str(tmp_path / "o.sql"))
+    assert (code, out["verdict"], out["verification"]["order_checked"]) == (0, "safe", True)
+
+
+def test_order_checks_keys_not_ties():
+    src = [(0, 1), (0, 2), (1, 3)]
+    assert rows_match(src, [(0, 2), (0, 1), (1, 3)], order_keys=[0])  # ties may come back in any order
+    assert not rows_match(src, [(1, 3), (0, 1), (0, 2)], order_keys=[0])
+
+
+def test_split_respects_literals_and_comments():
+    sql = "INSERT INTO t VALUES ('x;y'); -- a;b\nSELECT 1;"
+    assert engines.split(sql, "sqlite") == ["INSERT INTO t VALUES ('x;y')", "-- a;b\nSELECT 1"]
+
+
+# ---- seed ---------------------------------------------------------------------------------------
+
+
+def test_seed_verifies_sqlite_pair(store):
+    report = store[1]["pairs"]["sqlite->duckdb"]
     assert report["rules"].pop("R-INT-DIV") == "redundant"  # sqlglot handles typed integer division itself
     assert set(report["rules"].values()) == {"trusted"}
     assert set(report["traps"].values()) == {"confirmed"}
     assert set(report["gates"].values()) == {"confirmed"}
 
 
-def test_seed_rejects_a_wrong_rule(tmp_path, monkeypatch):
-    wrong = Rule("R-WRONG", "a / b -> a * b", RULES[0].match, lambda n: exp.Mul(this=n.left.copy(), expression=n.right.copy()), [Test("SELECT 7/2")])
-    no_op = Rule("R-NO-OP", "a / b -> a / b", RULES[0].match, lambda n: n.copy(), [Test("SELECT 7/2")])
-    monkeypatch.setattr(seed_mod, "RULES", [wrong, no_op])
-    assert seed_mod.seed(tmp_path / "bad.rl")["rules"] == {"R-WRONG": "rejected", "R-NO-OP": "redundant"}
+def test_seed_rejects_wrong_and_unused_rules(tmp_path):
+    div = SQLITE.rules[0].match
+    wrong = Rule("R-WRONG", "a / b -> a * b", div, lambda n: exp.Mul(this=n.left.copy(), expression=n.right.copy()), [Test("SELECT 7/2")])
+    no_op = Rule("R-NO-OP", "a / b -> a / b", div, lambda n: n.copy(), [Test("SELECT 7/2")])
+    never = Rule("R-NEVER", "matches nothing", lambda n: False, lambda n: n, [Test("SELECT 7/2")])
+    pairs = {"sqlite->duckdb": Pair("sqlite", "duckdb", [wrong, no_op, never], [], [])}
+    report = seed_mod.seed(tmp_path / "bad.rl", pairs)["pairs"]["sqlite->duckdb"]
+    assert report["rules"] == {"R-WRONG": "rejected", "R-NO-OP": "redundant", "R-NEVER": "rejected"}
+
+
+def test_seed_refuses_to_drop_a_pair(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(engines, "available", lambda e: e != "postgres")
+    code, out = run(capsys, "--store", str(tmp_path / "p.rl"), "seed")
+    assert (code, out["error"]["code"]) == (2, "SEED_INCOMPLETE")
+    assert not (tmp_path / "p.rl").exists()
+    code, out = run(capsys, "--store", str(tmp_path / "p.rl"), "seed", "--allow-partial")
+    assert code == 0 and "skipped" in out["pairs"]["postgres->duckdb"]
+
+
+def test_committed_store_has_every_pair():
+    conn = graph.connect(graph.DEFAULT_STORE, read_only=True)
+    try:
+        for p in PAIRS.values():
+            assert graph.statuses(conn, p.source, p.target), f"{p.name} missing from {graph.DEFAULT_STORE}"
+    finally:
+        conn.close()
+
+
+# ---- check --------------------------------------------------------------------------------------
 
 
 def test_check_rewrites_and_proves(store, capsys):
-    path, _ = store
-    code, out = run(capsys, "--store", str(path), "check", "SELECT 7/2, CAST(3.9 AS INTEGER)")
-    assert code == 0
-    assert out["verdict"] == "rewrite"
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT 7/2, CAST(3.9 AS INTEGER)")
+    assert (code, out["pair"], out["verdict"]) == (0, "sqlite->duckdb", "rewrite")
     assert [r["id"] for r in out["rules"]] == ["R-CAST-TRUNC"]
     assert out["target_sql"] == "SELECT 7 // NULLIF(2, 0), CAST(TRUNC(3.9) AS INT)"
     assert out["verification"]["verdict"] == "PASS"
 
 
 def test_check_catches_unicode_trap(store, capsys):
-    path, _ = store
     sql = "SELECT customer FROM orders WHERE customer LIKE 'él%'"
-    code, out = run(capsys, "--store", str(path), "check", sql, "--setup", str(EXAMPLE))
-    assert code == 1
-    assert out["verdict"] == "mismatch"
+    code, out = run(capsys, "--store", str(store[0]), "check", sql, "--setup", str(EXAMPLES / "orders.sql"))
+    assert (code, out["verdict"]) == (1, "mismatch")
     assert [t["id"] for t in out["traps"]] == ["T-ILIKE-UNICODE"]
 
 
-def test_check_blocks_gate(store, capsys):
-    path, _ = store
-    code, out = run(capsys, "--store", str(path), "check", "SELECT length(randomblob(4))")
+def test_check_blocks_gate_on_ast_only(store, capsys):
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT length(randomblob(4))")
     assert (code, out["verdict"], out["gates"][0]["id"]) == (1, "block", "G-RANDOMBLOB")
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT 'randomblob(4)' AS s")
+    assert (code, out["verdict"]) == (0, "safe")
+
+
+def test_setup_with_semicolon_in_literal(store, capsys, tmp_path):
+    (tmp_path / "s.sql").write_text("CREATE TABLE t(a TEXT); INSERT INTO t VALUES ('x;y');")
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT a FROM t", "--setup", str(tmp_path / "s.sql"))
+    assert (code, out["verdict"], out["verification"]["source"]) == (0, "safe", [["x;y"]])
+
+
+def test_source_error_is_unverified(store, capsys):
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT * FROM nope")
+    assert (code, out["verdict"]) == (1, "unverified")
+    assert "--setup" in out["verification"]["note"]
+
+
+def test_missing_setup_file_is_a_json_error(store, capsys):
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT 1", "--setup", "nope.sql")
+    assert (code, out["error"]["code"]) == (2, "SETUP_NOT_FOUND")
+
+
+def test_bad_setup_is_a_json_error(store, capsys, tmp_path):
+    (tmp_path / "bad.sql").write_text("CREATE TABLE t(a INT); INSERT INTO nope VALUES (1);")
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT 1", "--setup", str(tmp_path / "bad.sql"))
+    assert (code, out["error"]["code"]) == (2, "SETUP_ERROR")
+
+
+def test_sqlite_cannot_attach_files(store, capsys, tmp_path):
+    target = tmp_path / "side.db"
+    run(capsys, "--store", str(store[0]), "check", f"ATTACH DATABASE '{target}' AS x")
+    assert not target.exists()
+
+
+def test_duckdb_cannot_read_files():
+    with engines.executors("sqlite", "duckdb") as (_src, tgt):
+        with pytest.raises(Exception, match="Permission"):
+            tgt("SELECT * FROM read_csv('/etc/hosts')")
 
 
 def test_why_returns_proof_and_errors(store, capsys):
-    path, _ = store
-    code, out = run(capsys, "--store", str(path), "why", "R-LIKE-ILIKE")
-    assert code == 0 and out["warns"] == ["T-ILIKE-UNICODE"]
+    code, out = run(capsys, "--store", str(store[0]), "why", "R-LIKE-ILIKE")
+    assert code == 0 and out["warns"] == ["T-ILIKE-UNICODE"] and out["source"] == "sqlite"
     assert {r["kind"] for t in out["tests"] for r in t["runs"]} == {"rewrite", "without_rule", "plain_sqlglot"}
-    code, out = run(capsys, "--store", str(path), "why", "R-NOPE")
+    code, out = run(capsys, "--store", str(store[0]), "why", "R-NOPE")
     assert code == 2 and out["error"]["code"] == "UNKNOWN_ID"
+
+
+def test_check_reports_missing_engine(store, capsys, monkeypatch):
+    monkeypatch.setattr(engines, "available", lambda e: e != "postgres")
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT 1", "--from", "postgres")
+    assert (code, out["error"]["code"]) == (2, "ENGINE_UNAVAILABLE")
+
+
+def test_check_reports_pair_missing_from_store(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(engines, "available", lambda e: e != "postgres")
+    seed_mod.seed(tmp_path / "s.rl")
+    monkeypatch.setattr(engines, "available", lambda e: True)
+    code, out = run(capsys, "--store", str(tmp_path / "s.rl"), "check", "SELECT 1", "--from", "postgres")
+    assert (code, out["error"]["code"]) == (2, "NO_PAIR_KNOWLEDGE")
+    assert "git checkout" in out["error"]["fix"]
+
+
+# ---- postgres -----------------------------------------------------------------------------------
+
+
+@needs_pg
+def test_seed_verifies_postgres_pair(store):
+    report = store[1]["pairs"]["postgres->duckdb"]
+    assert set(report["rules"].values()) == {"trusted"}
+    assert set(report["traps"].values()) == {"confirmed"}
+    assert set(report["gates"].values()) == {"confirmed"}
+
+
+@needs_pg
+def test_postgres_check_rewrite_trap_gate(store, capsys):
+    s = str(store[0])
+    code, out = run(capsys, "--store", s, "check", "SELECT round(2.5::float8)", "--from", "postgres")
+    assert (code, out["verdict"], [r["id"] for r in out["rules"]]) == (0, "rewrite", ["PG-R-ROUND-FLOAT"])
+    code, out = run(capsys, "--store", s, "check", "SELECT name FROM products ORDER BY name", "--from", "postgres", "--setup", str(EXAMPLES / "products.pg.sql"))
+    assert [t["id"] for t in out["traps"]] == ["PG-T-COLLATION"]
+    assert (code, out["verdict"], out["verification"]["order_checked"]) == (1, "mismatch", True)
+    for ddl in ("CREATE TABLE x(id SERIAL)", "CREATE TABLE x(id BIGSERIAL)", "CREATE TABLE x(id INT GENERATED ALWAYS AS\n IDENTITY)"):
+        code, out = run(capsys, "--store", s, "check", ddl, "--from", "postgres")
+        assert (code, out["verdict"]) == (1, "block"), ddl
+
+
+@needs_pg
+def test_postgres_no_false_positives(store, capsys, tmp_path):
+    s = str(store[0])
+    # LIKE is case-sensitive in Postgres too, so the SQLite ILIKE rule must not apply.
+    code, out = run(capsys, "--store", s, "check", "SELECT 'Abc' LIKE 'abc'", "--from", "postgres")
+    assert (code, out["verdict"], out["rules"]) == (0, "safe", [])
+    # A column named serial is not a SERIAL column.
+    (tmp_path / "d.sql").write_text("CREATE TABLE devices(serial TEXT); INSERT INTO devices VALUES ('x');")
+    code, out = run(capsys, "--store", s, "check", "SELECT serial FROM devices", "--from", "postgres", "--setup", str(tmp_path / "d.sql"))
+    assert (code, out["verdict"]) == (0, "safe")
+    # numeric avg() vs DuckDB double.
+    (tmp_path / "a.sql").write_text("CREATE TABLE t(g INT, x INT); INSERT INTO t VALUES (1,1),(1,2),(1,2),(2,0);")
+    code, out = run(capsys, "--store", s, "check", "SELECT g, avg(x) FROM t GROUP BY g", "--from", "postgres", "--setup", str(tmp_path / "a.sql"))
+    assert (code, out["verdict"]) == (0, "safe")
+    # numeric round() already rounds half away from zero, like DuckDB: no rewrite.
+    code, out = run(capsys, "--store", s, "check", "SELECT round(2.5), round(-2.5)", "--from", "postgres")
+    assert (code, out["verdict"], out["rules"]) == (0, "safe", [])
+    (tmp_path / "i.sql").write_text("CREATE TABLE t(x INT); INSERT INTO t VALUES (2),(3);")
+    code, out = run(capsys, "--store", s, "check", "SELECT round(avg(x)) FROM t", "--from", "postgres", "--setup", str(tmp_path / "i.sql"))
+    assert (code, out["verdict"], out["rules"]) == (0, "safe", [])
+    # Subquery and CTE columns that sqlglot types as DOUBLE are numeric in Postgres: no rewrite.
+    code, out = run(capsys, "--store", s, "check", "SELECT round(a) FROM (SELECT avg(x) AS a FROM t) q", "--from", "postgres", "--setup", str(tmp_path / "i.sql"))
+    assert (code, out["verdict"], out["rules"]) == (0, "safe", [])
+    code, out = run(capsys, "--store", s, "check", "WITH c AS (SELECT 2.5 AS a) SELECT round(a) FROM c", "--from", "postgres")
+    assert (code, out["verdict"], out["rules"]) == (0, "safe", [])
+    # An unknown function is not a missing table.
+    code, out = run(capsys, "--store", s, "check", "SELECT no_such_fn(1)", "--from", "postgres")
+    assert out["verdict"] == "unverified" and "--setup" not in out["verification"]["note"]
+
+
+@needs_pg
+def test_postgres_nan_output_is_strict_json(store, capsys, tmp_path):
+    (tmp_path / "n.sql").write_text("CREATE TABLE t(x DOUBLE PRECISION); INSERT INTO t VALUES ('NaN'), (2.5);")
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT round(x) FROM t", "--from", "postgres", "--setup", str(tmp_path / "n.sql"))
+    assert (code, out["verdict"]) == (0, "rewrite")
+
+
+@needs_pg
+def test_postgres_jsonb_build_is_a_gate(store, capsys):
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT jsonb_build_object('a', 1, 'a', 2)->>'a'", "--from", "postgres")
+    assert (code, out["verdict"], [g["id"] for g in out["gates"]]) == (1, "block", ["PG-G-JSONB-BUILD"])
+
+
+@needs_pg
+def test_postgres_strict_types_and_json_null(store, capsys):
+    s = str(store[0])
+    code, out = run(capsys, "--store", s, "check", "SELECT 'null'::jsonb, '\"a\"'::jsonb, true", "--from", "postgres")
+    assert (code, out["verdict"]) == (0, "safe")
+    with engines.executors("postgres", "duckdb") as (src, tgt):
+        from querymem_relate.differential import differential_check
+
+        d = differential_check(src, tgt, "SELECT 1 > 0, DATE '2024-01-01'", "SELECT 1, TIMESTAMP '2024-01-01'", strict=True)
+        assert d.verdict == "MISMATCH"
+
+
+@needs_pg
+def test_postgres_collation_trap_covers_greatest(store, capsys, tmp_path):
+    (tmp_path / "g.sql").write_text("CREATE TABLE t(s TEXT); INSERT INTO t VALUES ('a'),('B');")
+    _code, out = run(capsys, "--store", str(store[0]), "check", "SELECT greatest(s, 'b') FROM t", "--from", "postgres", "--setup", str(tmp_path / "g.sql"))
+    assert [t["id"] for t in out["traps"]] == ["PG-T-COLLATION"]
+
+
+@needs_pg
+def test_seed_maps_target_setup_failure():
+    from querymem_relate.knowledge import PAIRS as P
+
+    d = seed_mod._diff(P["postgres->duckdb"], Test("SELECT id FROM s", "CREATE TABLE s(id SERIAL); INSERT INTO s DEFAULT VALUES;"), "SELECT id FROM s")
+    assert d.verdict == "TARGET_ERROR"
+
+
+@needs_pg
+def test_postgres_gate_in_setup_blocks(store, capsys, tmp_path):
+    (tmp_path / "s.sql").write_text("CREATE TABLE s(id SERIAL, n TEXT); INSERT INTO s(n) VALUES ('x');")
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT id, n FROM s", "--from", "postgres", "--setup", str(tmp_path / "s.sql"))
+    assert (code, out["verdict"], [g["id"] for g in out["gates"]]) == (1, "block", ["PG-G-SERIAL"])
+
+
+@needs_pg
+def test_postgres_open_or_aborted_transaction(store, capsys):
+    code, out = run(capsys, "--store", str(store[0]), "check", "BEGIN; SELECT 1/0", "--from", "postgres")
+    assert (code, out["verdict"]) == (1, "unverified")
+    code, out = run(capsys, "--store", str(store[0]), "check", "BEGIN; CREATE TABLE leak(a int); SELECT 1", "--from", "postgres")
+    assert out["verdict"] == "safe"
+    with engines.executors("postgres", "duckdb") as (src, _tgt):
+        assert src("SELECT count(*) FROM pg_namespace WHERE nspname LIKE 'qm\\_%' AND nspname <> current_schema()") == [(0,)]
+
+
+@needs_pg
+def test_postgres_cannot_create_schemas():
+    with engines.executors("postgres", "duckdb") as (src, _tgt):
+        with pytest.raises(Exception, match="permission denied"):
+            src("CREATE SCHEMA leftover")
+
+
+@needs_pg
+def test_postgres_timeout_cannot_be_turned_off(monkeypatch):
+    monkeypatch.setattr(engines, "STATEMENT_TIMEOUT_S", 1.0)
+    with engines.executors("postgres", "duckdb") as (src, _tgt):
+        with pytest.raises(engines.StatementTimeout):
+            src("SET statement_timeout = 0; SELECT pg_sleep(5)")
+
+
+@needs_pg
+def test_postgres_ddl_traps_fire_from_setup(store, capsys, tmp_path):
+    (tmp_path / "p.sql").write_text("CREATE TABLE p(price NUMERIC); INSERT INTO p VALUES (1.23456);")
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT price FROM p", "--from", "postgres", "--setup", str(tmp_path / "p.sql"))
+    assert (code, out["verdict"], [t["id"] for t in out["traps"]]) == (1, "mismatch", ["PG-T-NUMERIC-SCALE"])
+
+
+@needs_pg
+def test_postgres_runs_as_non_superuser(tmp_path):
+    marker = tmp_path / "pwned"
+    with engines.executors("postgres", "duckdb") as (src, _tgt):
+        assert src("SELECT rolsuper FROM pg_roles WHERE rolname = current_user") == [(False,)]
+        with pytest.raises(Exception, match="pg_execute_server_program"):
+            src(f"COPY (SELECT 1) TO PROGRAM 'touch {marker}'")
+        with pytest.raises(Exception, match="permission denied"):
+            src("SELECT pg_read_file('/etc/hosts')")
+    assert not marker.exists()
+
+
+@needs_pg
+def test_postgres_schema_dropped_after_check():
+    with engines.executors("postgres", "duckdb", "CREATE TABLE t(a INT); INSERT INTO t VALUES (1);") as (src, _tgt):
+        schema = src("SELECT current_schema()")[0][0]
+        assert src("SELECT count(*) FROM t") == [(1,)]
+    with engines.executors("postgres", "duckdb") as (src, _tgt):
+        assert src(f"SELECT count(*) FROM pg_namespace WHERE nspname = '{schema}'") == [(0,)]
+
+
+@needs_pg
+def test_postgres_dangerous_dsn_roles_refused(monkeypatch):
+    import psycopg
+    from psycopg.conninfo import make_conninfo
+
+    with engines.executors("postgres", "duckdb"):
+        admin_uri = engines._pg_server.get_uri()  # pgserver's own superuser
+    with psycopg.connect(admin_uri, autocommit=True) as admin:
+        admin.execute("DROP ROLE IF EXISTS qm_ops; CREATE ROLE qm_ops LOGIN NOSUPERUSER; GRANT pg_execute_server_program TO qm_ops")
+        # NOSUPERUSER itself, but a member of postgres, so checked SQL could SET ROLE postgres.
+        admin.execute("DROP ROLE IF EXISTS qm_inherits; CREATE ROLE qm_inherits LOGIN NOSUPERUSER IN ROLE postgres")
+    monkeypatch.setattr(engines, "_pg_admin_dsn", None)
+    cases = (
+        (admin_uri, "postgres"),
+        (make_conninfo(admin_uri, user="qm_ops"), "pg_execute_server_program"),
+        (make_conninfo(admin_uri, user="qm_inherits"), "postgres"),
+    )
+    for dsn, held in cases:
+        monkeypatch.setenv("PG_DSN", dsn)
+        monkeypatch.setattr(engines, "_pg_dsn_cache", None)
+        with pytest.raises(engines.EngineError, match=held):
+            engines._pg_dsn()
+
+
+@needs_pg
+def test_pgserver_refuses_root(monkeypatch):
+    monkeypatch.delenv("PG_DSN", raising=False)
+    monkeypatch.setattr(engines, "_pg_dsn_cache", None)
+    monkeypatch.setattr(engines.os, "geteuid", lambda: 0, raising=False)
+    with pytest.raises(engines.EngineError, match="root"):
+        engines._pg_dsn()
+
+
+@needs_pg
+def test_seed_keeps_store_when_an_engine_fails(tmp_path, capsys, monkeypatch):
+    store = tmp_path / "keep.rl"
+    seed_mod.seed(store, {"sqlite->duckdb": SQLITE})
+    before = store.read_bytes()
+    monkeypatch.setenv("PG_DSN", "host=/nonexistent dbname=x")
+    monkeypatch.setattr(engines, "_pg_dsn_cache", None)
+    code, out = run(capsys, "--store", str(store), "seed")
+    assert (code, out["error"]["code"]) == (2, "SEED_INCOMPLETE")
+    assert store.read_bytes() == before
