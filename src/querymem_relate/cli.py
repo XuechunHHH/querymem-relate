@@ -224,6 +224,8 @@ def cmd_audit(args) -> int:
         report = memory.audit(Path(args.store), args.rule)
     except engines.EngineError as e:
         return _error("ENGINE_START_FAILED", str(e), e.fix)
+    except FileNotFoundError as e:
+        return _error("NO_WORKLOAD", f"{e}. Nothing was changed.", "Run from a checkout that has the workload, or re-run `querymem eval` on it.")
     if report["status"] == "quarantined":
         report["next"] = f"Run `querymem impact {args.rule}` to see every query that relied on it."
     return _emit(report, 1 if report["status"] == "quarantined" else 0)

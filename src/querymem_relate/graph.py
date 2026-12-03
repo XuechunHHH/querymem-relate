@@ -99,14 +99,11 @@ def add_query(conn, workload_id: str, query_id: str, name: str, intent: str, sql
     )
 
 
-def drop_conversions(conn, workload_id: str, pair: str) -> None:
-    """eval replaces a workload's conversions for a pair. History across audits is kept by REVISES,
-    within one eval run."""
-    conn.execute(
-        "MATCH (:Workload {id: $wid})-[:HAS]->(q:Query {pair: $pair})<-[:CONVERTS]-(c:Conversion) "
-        "OPTIONAL MATCH (c)<-[:VERIFIES]-(r:Run) DETACH DELETE c, r",
-        {"wid": workload_id, "pair": pair},
-    )
+def current_conversion(conn, query_id: str) -> str | None:
+    rows = conn.execute(
+        "MATCH (c:Conversion {status: 'current'})-[:CONVERTS]->(:Query {id: $q}) RETURN c.id AS id", {"q": query_id}
+    ).data()
+    return rows[0]["id"] if rows else None
 
 
 def add_conversion(

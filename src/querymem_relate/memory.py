@@ -64,16 +64,26 @@ def audit(store: Path, rule_id: str) -> dict:
         report["status"] = "trusted"
         return report
 
+    # Find every workload fixture before changing anything, so a missing file never leaves the
+    # rule quarantined with nothing re-checked.
+    users = graph.current_users(conn, rule_id)
+    setups: dict[str, Path] = {}
+    for u in users:
+        f = workload.resolve_path(u["path"], store) / f"chinook.{workload.SUFFIX[pair.source]}.sql"
+        if not f.is_file():
+            conn.close()
+            raise FileNotFoundError(f"workload fixture {f} not found")
+        setups[u["path"]] = f
+
     graph.set_status(conn, rule_id, "quarantined")
     report["status"] = "quarantined"
     status = graph.statuses(conn, pair.source, pair.target)
     trusted = [r for r in pair.rules if status.get(r.id) == "trusted"]
-    users = graph.current_users(conn, rule_id)
     by_workload: dict[str, list[dict]] = {}
     for u in users:
         by_workload.setdefault(u["path"], []).append(u)
     for path, items in by_workload.items():
-        setup = (Path(path) / f"chinook.{workload.SUFFIX[pair.source]}.sql").read_text()
+        setup = setups[path].read_text()
         ddl = workload.ddl_only(setup, pair.source)
         budget = engines.CHECK_TIMEOUT_S * (len(items) + 1)
         with engines.executors(pair.source, pair.target, setup, check_timeout=budget) as (src, tgt):

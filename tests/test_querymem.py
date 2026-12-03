@@ -603,7 +603,7 @@ def test_eval_records_conversions(memory_store):
     conn = graph.connect(memory_store, read_only=True)
     try:
         n = conn.execute("MATCH (c:Conversion {status: 'current'})-[:CONVERTS]->(:Query)<-[:HAS]-(:Workload {id: 'mini'}) RETURN count(c) AS n").data()
-        used = conn.execute("MATCH (c:Conversion)-[:USED]->(r:Rule) RETURN r.id AS r").data()
+        used = conn.execute("MATCH (c:Conversion {status: 'current'})-[:USED]->(r:Rule) RETURN r.id AS r").data()
     finally:
         conn.close()
     assert n[0]["n"] == 4
@@ -649,3 +649,32 @@ def test_committed_store_has_workload_conversions():
     finally:
         conn.close()
     assert {r["pair"]: r["n"] for r in rows} == {"postgres->duckdb": 30, "sqlite->duckdb": 30}
+
+
+def test_audit_works_from_any_directory(memory_store, capsys, monkeypatch, tmp_path):
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    monkeypatch.chdir(other)
+    s = str(memory_store)
+    run(capsys, "--store", s, "counterexample", "R-LIKE-ILIKE", "SELECT 'É' LIKE 'é'")
+    code, out = run(capsys, "--store", s, "audit", "R-LIKE-ILIKE")
+    assert (code, out["status"], len(out["rechecked"])) == (1, "quarantined", 1)
+
+
+def test_eval_rerun_keeps_the_blast_radius(memory_store, capsys, tmp_path):
+    s = str(memory_store)
+    run(capsys, "--store", s, "counterexample", "R-LIKE-ILIKE", "SELECT 'É' LIKE 'é'")
+    run(capsys, "--store", s, "audit", "R-LIKE-ILIKE")
+    run(capsys, "--store", s, "eval", str(tmp_path / "mini"))
+    _code, out = run(capsys, "--store", s, "impact", "R-LIKE-ILIKE")
+    assert (out["conversions"], out["changed_after_recheck"]) == (1, 1)
+    assert out["affected"][0]["after"] == "MISMATCH"
+
+
+def test_committed_store_paths_are_repo_relative():
+    conn = graph.connect(graph.DEFAULT_STORE, read_only=True)
+    try:
+        paths = [r["p"] for r in conn.execute("MATCH (w:Workload) RETURN w.path AS p").data()]
+    finally:
+        conn.close()
+    assert paths == ["workload/chinook"]
