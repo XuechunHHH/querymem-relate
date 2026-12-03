@@ -579,3 +579,5 @@ def test_postgres_intervals_compare_like_duckdb():
     with engines.executors("postgres", "duckdb") as (src, tgt):
         q = "SELECT age(DATE '2026-01-01', DATE '1962-02-18'), interval '-1 day 02:03:04.5'"
         assert src(q) == tgt(q)
+        # The session's interval style is untouched, so interval::text in checked SQL is unchanged.
+        assert src("SELECT CAST(INTERVAL '2 days' AS TEXT)") == [("2 days",)]

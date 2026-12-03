@@ -251,32 +251,33 @@ def _load_json_as_text(conn) -> None:
         conn.adapters.register_loader(name, _JsonLoader)
 
 
-_ISO_INTERVAL = re.compile(
-    r"^(?P<sign>-)?P(?:(?P<y>-?\d+)Y)?(?:(?P<mo>-?\d+)M)?(?:(?P<w>-?\d+)W)?(?:(?P<d>-?\d+)D)?"
-    r"(?:T(?:(?P<h>-?\d+)H)?(?:(?P<mi>-?\d+)M)?(?:(?P<s>-?[\d.]+)S)?)?$"
-)
+_PG_INTERVAL_PART = re.compile(r"([+-]?\d+) (year|mon|day)s?")
+_PG_INTERVAL_TIME = re.compile(r"([+-])?(\d+):(\d+):(\d+(?:\.\d+)?)$")
 
 
 def _load_intervals_like_duckdb(conn) -> None:
     """psycopg turns '63 years 10 mons' into days with 365.25-day years, while DuckDB's driver uses
     30-day months. Load Postgres intervals the DuckDB way, so equal intervals compare equal. The
-    month and day parts still fold together, as they do in DuckDB's timedelta."""
+    month and day parts still fold together, as they do in DuckDB's timedelta.
+
+    It parses Postgres's default output style ('63 years 10 mons 11 days -04:05:06.5') and leaves
+    the session's intervalstyle alone, so interval::text in checked SQL is unchanged."""
     import datetime
 
     from psycopg.types.string import TextLoader
 
-    conn.execute("SET intervalstyle = 'iso_8601'")
-
     class _IntervalLoader(TextLoader):
         def load(self, data):
             text = super().load(data)
-            m = _ISO_INTERVAL.match(text)
-            if not m:
-                return text
-            n = {k: float(v) if v else 0.0 for k, v in m.groupdict().items() if k != "sign"}
-            months = n["y"] * 12 + n["mo"]
-            td = datetime.timedelta(days=months * 30 + n["w"] * 7 + n["d"], hours=n["h"], minutes=n["mi"], seconds=n["s"])
-            return -td if m.group("sign") else td
+            days = 0
+            for n, unit in _PG_INTERVAL_PART.findall(text):
+                days += int(n) * {"year": 360, "mon": 30, "day": 1}[unit]
+            td = datetime.timedelta(days=days)
+            if m := _PG_INTERVAL_TIME.search(text):
+                sign, h, mi, sec = m.groups()
+                t = datetime.timedelta(hours=int(h), minutes=int(mi), seconds=float(sec))
+                td += -t if sign == "-" else t
+            return td
 
     conn.adapters.register_loader("interval", _IntervalLoader)
 

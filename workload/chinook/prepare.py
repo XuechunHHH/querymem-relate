@@ -4,6 +4,8 @@ Run from the repo root: `uv run python workload/chinook/prepare.py`. The outputs
 the eval needs no network. Changes made to the upstream scripts, and why:
 - Postgres: drop the psql-only lines (DROP DATABASE, CREATE DATABASE, \\c). Checks run in their own
   database.
+- Postgres: drop the N prefix from string literals. Postgres types N'...' as character, which strips
+  trailing blanks ('Edinburgh ' becomes 'Edinburgh'), so the two engines would load different rows.
 - Both: drop the 11 foreign-key constraints. DuckDB cannot load them as written: the SQLite script
   references tables before it creates them, and the Postgres script adds them with ALTER TABLE ...
   ADD FOREIGN KEY, which DuckDB does not support. The report queries do not depend on them.
@@ -29,6 +31,7 @@ def main() -> None:
     )
     pg = "\n".join(l for l in fetch("Chinook_PostgreSql.sql").splitlines() if not re.match(r"(DROP DATABASE|CREATE DATABASE|\\c )", l))
     pg, m = re.subn(r"ALTER TABLE \w+ ADD CONSTRAINT \w+\s+FOREIGN KEY[^;]*;", "", pg)
+    pg = re.sub(r"(?<![A-Za-z0-9_'])N'", "'", pg)
     assert n == m == 11, (n, m)
     (HERE / "chinook.sqlite.sql").write_text(sqlite)
     (HERE / "chinook.pg.sql").write_text(pg)

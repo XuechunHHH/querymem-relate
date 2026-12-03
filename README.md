@@ -26,6 +26,8 @@ QueryMem runs 30 store reports on [Chinook](https://github.com/lerocha/chinook-d
 
 The other queries return the same rows either way. For example, plain transpile keeps `LastName LIKE 'g%'` as a case-sensitive DuckDB `LIKE`, which returns none of the 7 customers SQLite finds, from Girard to Gutiérrez. A verified rule makes it `ILIKE`. On Postgres, `ORDER BY` on city names sorts "São Paulo" differently, and the collation trap says why.
 
+"Explains" means a confirmed trap fired on a query whose rows differ. That is a correlation, so each one was checked by hand. Both explained Postgres queries differ only in row order, from en_US collation vs byte order. The rows are the same.
+
 Reproduce it with `uv run querymem eval workload/chinook` (add `--from postgres` for the second row). Per-query details, including the SQL each side ran, are in `workload/chinook/report.sqlite.json` and `report.pg.json`. The queries were written once and not tuned to these numbers. `workload/chinook/prepare.py` documents how the fixtures were derived from the upstream scripts.
 
 ## How it uses Relate
