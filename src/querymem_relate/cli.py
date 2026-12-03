@@ -132,7 +132,10 @@ def cmd_check(args) -> int:
         "ordered": conv.order_keys is not None,
         "order_checked": conv.order_keys is not None,
     }
-    if diff.verdict == SOURCE_ERROR:
+    if diff.limited and diff.verdict != SOURCE_ERROR:
+        verification["error"] = engines.sanitize(diff.target)
+        verification["note"] = f"{engines.DISPLAY[pair.target]} hit a time or size limit, so the results were not compared."
+    elif diff.verdict == SOURCE_ERROR:
         verification["error"] = engines.sanitize(diff.source)
         if MISSING_RELATION.search(str(diff.source)):
             verification["note"] = "The query reads a table that does not exist. Pass --setup with the tables it reads."
@@ -145,8 +148,8 @@ def cmd_check(args) -> int:
 
     if gates:
         verdict = "block"
-    elif diff.verdict == SOURCE_ERROR:
-        verdict = "unverified"
+    elif diff.verdict == SOURCE_ERROR or diff.limited:
+        verdict = "unverified"  # nothing was compared, so this is neither a pass nor a mismatch
     elif diff.verdict != PASS:
         verdict = "mismatch"
     elif traps:
