@@ -30,6 +30,24 @@ The other queries return the same rows either way. For example, plain transpile 
 
 Reproduce it with `uv run querymem eval workload/chinook` (add `--from postgres` for the second row). Per-query details, including the SQL each side ran, are in `workload/chinook/report.sqlite.json` and `report.pg.json`. The queries were written once and not tuned to these numbers. `workload/chinook/prepare.py` documents how the fixtures were derived from the upstream scripts.
 
+## When a rule turns out wrong
+
+`R-LIKE-ILIKE` rewrites SQLite `LIKE` to DuckDB `ILIKE`, and it passes all its seed tests. It is still only right for ASCII: SQLite `LIKE` folds ASCII case only, while `ILIKE` folds every letter. Add that counterexample and audit the rule:
+
+```bash
+cp data/querymem.rl /tmp/demo.rl          # the demo writes to the store, so use a copy
+uv run querymem --store /tmp/demo.rl counterexample R-LIKE-ILIKE "SELECT 'É' LIKE 'é'"
+uv run querymem --store /tmp/demo.rl audit R-LIKE-ILIKE
+uv run querymem --store /tmp/demo.rl impact R-LIKE-ILIKE
+```
+
+- `audit` re-runs every test of the rule. The new one fails, because SQLite says false and DuckDB `ILIKE` says true, so the rule becomes `quarantined`.
+- The audit then walks the graph from the rule to every conversion that used it, re-checks each one without the rule, and links the new result to the old one with `REVISES`.
+- `impact` shows the blast radius. Four Chinook reports used the rule. Three of them now return wrong rows without it (`customers_last_name_g`, `artists_named_the`, `customers_city_search`), so a person or an agent knows exactly which reports to fix. `audio_media_types` still passes.
+- `check` no longer applies the quarantined rule.
+
+Nothing here is simulated. The counterexample is a real engine difference, and the conversions are the ones `eval` recorded.
+
 ## How it uses Relate
 
 - Mode: single file (`data/querymem.rl`)
@@ -42,6 +60,18 @@ Reproduce it with `uv run querymem eval workload/chinook` (add `--from postgres`
 (:Test {sql, setup, target_sql})-[:CHECKS]->(:Rule|:Trap|:Gate)
 (:Run {kind, verdict, source_result, target_result, engines, at})-[:OF]->(:Test)
 (:Rule)-[:WARNS]->(:Trap)
+
+(:Workload)-[:HAS]->(:Query)<-[:CONVERTS]-(:Conversion)
+(:Conversion)-[:USED]->(:Rule), (:Conversion)-[:HIT]->(:Trap|:Gate)
+(:Run)-[:VERIFIES]->(:Conversion), (:Conversion)-[:REVISES]->(:Conversion)
+```
+
+The blast radius is one traversal:
+
+```cypher
+MATCH (:Rule {id: $id})<-[:USED]-(c:Conversion)-[:CONVERTS]->(q:Query)<-[:HAS]-(w:Workload)
+OPTIONAL MATCH (latest:Conversion {status: 'current'})-[:REVISES*1..]->(c)
+RETURN w.id, q.name, c.verdict AS before, latest.verdict AS after
 ```
 
 A rule is `trusted` only when it applies to every one of its tests, its rewrite passes on both engines, and the converter without it fails at least one test. It is `redundant` when the converter already gets the case right, and `rejected` when the rewrite is wrong. A trap is `confirmed` only when it fires on its tests and the engines really disagree. A gate is `confirmed` only when it fires on its tests and DuckDB rejects the plain transpile. Gates and traps match the parsed query, never raw text, so a column named `serial` is not a SERIAL column. Status always comes from `Run` nodes, never from the author.
@@ -122,4 +152,4 @@ Known limits of pgserver:
 
 ## Where the data lives
 
-`data/querymem.rl`, committed to this repo and seeded with every pair. If a local `seed` changed it, `git checkout data/querymem.rl` restores it.
+`data/querymem.rl`, committed to this repo. It holds the seeded knowledge for every pair and the conversions from `eval` on Chinook for both pairs. To rebuild it: `uv run querymem seed`, then `uv run querymem eval workload/chinook` and `uv run querymem eval workload/chinook --from postgres`. If a local `seed` changed it, `git checkout data/querymem.rl` restores it.

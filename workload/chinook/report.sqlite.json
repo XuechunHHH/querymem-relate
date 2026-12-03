@@ -1,13 +1,13 @@
 {
   "pair": "sqlite->duckdb",
   "workload": "chinook",
-  "headline": "30 queries on sqlite->duckdb. Plain transpile: 7 run but return different rows, 2 fail. QueryMem fixes 5 with verified rules and 3 by typed conversion, explains 1 with a confirmed trap or gate, leaves 0 unexplained, and breaks 0.",
+  "headline": "30 queries on sqlite->duckdb. Plain transpile: 7 run but return different rows, 2 fail. QueryMem fixes 2 with verified rules and 3 by typed conversion, explains 1 with a confirmed trap or gate, leaves 3 unexplained, and breaks 0.",
   "totals": {
     "correct": 21,
-    "silent_drift_fixed_by_rule": 3,
+    "silent_drift_fixed_by_rule": 0,
     "silent_drift_fixed_by_types": 3,
     "silent_drift_explained": 1,
-    "silent_drift_unexplained": 0,
+    "silent_drift_unexplained": 3,
     "loud_failure_fixed_by_rule": 2,
     "loud_failure_fixed_by_types": 0,
     "loud_failure_explained": 0,
@@ -67,18 +67,14 @@
     {
       "name": "customers_last_name_g",
       "intent": "customers whose last name starts with g",
-      "bucket": "silent_drift_fixed_by_rule",
+      "bucket": "silent_drift_unexplained",
       "plain": "MISMATCH",
-      "querymem": "PASS",
-      "rules": [
-        "R-LIKE-ILIKE"
-      ],
-      "traps": [
-        "T-ILIKE-UNICODE"
-      ],
+      "querymem": "MISMATCH",
+      "rules": [],
+      "traps": [],
       "gates": [],
       "plain_sql": "SELECT FirstName, LastName FROM Customer WHERE LastName LIKE 'g%' ORDER BY LastName NULLS FIRST, FirstName NULLS FIRST",
-      "target_sql": "SELECT customer.firstname AS firstname, customer.lastname AS lastname FROM customer AS customer WHERE customer.lastname ILIKE 'g%' ORDER BY lastname NULLS FIRST, firstname NULLS FIRST"
+      "target_sql": "SELECT customer.firstname AS firstname, customer.lastname AS lastname FROM customer AS customer WHERE customer.lastname LIKE 'g%' ORDER BY lastname NULLS FIRST, firstname NULLS FIRST"
     },
     {
       "name": "brazil_customer_names",
@@ -264,31 +260,23 @@
       "bucket": "correct",
       "plain": "PASS",
       "querymem": "PASS",
-      "rules": [
-        "R-LIKE-ILIKE"
-      ],
-      "traps": [
-        "T-ILIKE-UNICODE"
-      ],
+      "rules": [],
+      "traps": [],
       "gates": [],
       "plain_sql": "SELECT Name FROM MediaType WHERE Name LIKE '%audio%' ORDER BY MediaTypeId NULLS FIRST",
-      "target_sql": "SELECT mediatype.name AS name FROM mediatype AS mediatype WHERE mediatype.name ILIKE '%audio%' ORDER BY mediatype.mediatypeid NULLS FIRST"
+      "target_sql": "SELECT mediatype.name AS name FROM mediatype AS mediatype WHERE mediatype.name LIKE '%audio%' ORDER BY mediatype.mediatypeid NULLS FIRST"
     },
     {
       "name": "artists_named_the",
       "intent": "artists whose name starts with \"the \"",
-      "bucket": "silent_drift_fixed_by_rule",
+      "bucket": "silent_drift_unexplained",
       "plain": "MISMATCH",
-      "querymem": "PASS",
-      "rules": [
-        "R-LIKE-ILIKE"
-      ],
-      "traps": [
-        "T-ILIKE-UNICODE"
-      ],
+      "querymem": "MISMATCH",
+      "rules": [],
+      "traps": [],
       "gates": [],
       "plain_sql": "SELECT Name FROM Artist WHERE Name LIKE 'the %' ORDER BY ArtistId NULLS FIRST",
-      "target_sql": "SELECT artist.name AS name FROM artist AS artist WHERE artist.name ILIKE 'the %' ORDER BY artist.artistid NULLS FIRST"
+      "target_sql": "SELECT artist.name AS name FROM artist AS artist WHERE artist.name LIKE 'the %' ORDER BY artist.artistid NULLS FIRST"
     },
     {
       "name": "short_album_titles",
@@ -389,18 +377,14 @@
     {
       "name": "customers_city_search",
       "intent": "customers in a city containing \"sao\", for a support lookup",
-      "bucket": "silent_drift_fixed_by_rule",
+      "bucket": "silent_drift_unexplained",
       "plain": "MISMATCH",
-      "querymem": "PASS",
-      "rules": [
-        "R-LIKE-ILIKE"
-      ],
-      "traps": [
-        "T-ILIKE-UNICODE"
-      ],
+      "querymem": "MISMATCH",
+      "rules": [],
+      "traps": [],
       "gates": [],
       "plain_sql": "SELECT FirstName, LastName, City FROM Customer WHERE City LIKE '%são%' ORDER BY CustomerId NULLS FIRST",
-      "target_sql": "SELECT customer.firstname AS firstname, customer.lastname AS lastname, customer.city AS city FROM customer AS customer WHERE customer.city ILIKE '%são%' ORDER BY customer.customerid NULLS FIRST"
+      "target_sql": "SELECT customer.firstname AS firstname, customer.lastname AS lastname, customer.city AS city FROM customer AS customer WHERE customer.city LIKE '%são%' ORDER BY customer.customerid NULLS FIRST"
     }
   ]
 }

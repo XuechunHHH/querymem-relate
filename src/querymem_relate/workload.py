@@ -10,7 +10,10 @@ query's bucket.
 
 from __future__ import annotations
 
+import datetime
+import os
 import re
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -79,16 +82,47 @@ def bucket(plain: DiffResult, ours: DiffResult, rules: list[str], traps: list[st
     return f"{kind}_explained" if (traps or gates) else f"{kind}_unexplained"
 
 
-def run(workload: Path, pair: Pair, store: Path = graph.DEFAULT_STORE) -> dict:
+def _root(store: Path) -> Path:
+    """The repo root, taken as the parent of the store's directory (data/querymem.rl)."""
+    return Path(store).resolve().parent.parent
+
+
+def stored_path(workload: Path, store: Path) -> str:
+    """Workload path as recorded in the graph: relative to the repo root when inside it, so the
+    committed store holds no machine-specific path and works from any working directory."""
+    w, root = Path(workload).resolve(), _root(store)
+    return os.path.relpath(w, root) if w.is_relative_to(root) else str(w)
+
+
+PACKAGE_ROOT = Path(__file__).resolve().parents[2]  # the checkout this package runs from
+
+
+def resolve_path(path: str, store: Path) -> Path:
+    """Find a recorded workload path: relative to the store's repo, the working directory, or the
+    checkout this package runs from. A store copied elsewhere (the README demo uses /tmp) still
+    finds the workload."""
+    p = Path(path)
+    if p.is_absolute():
+        return p
+    for base in (_root(store), Path.cwd(), PACKAGE_ROOT):
+        if (base / p).is_dir():
+            return base / p
+    return _root(store) / p
+
+
+def run(workload: Path, pair: Pair, store: Path = graph.DEFAULT_STORE, *, record: bool = True) -> dict:
+    """Run the workload. With `record`, write the workload, its queries, and one conversion per
+    query to the graph, replacing the previous eval's conversions for this pair (LLD-04)."""
     suffix = SUFFIX[pair.source]
     setup = (workload / f"chinook.{suffix}.sql").read_text()
     queries = parse_queries((workload / f"queries.{suffix}.sql").read_text())
     ddl = ddl_only(setup, pair.source)
 
-    conn = graph.connect(store, read_only=True)
+    conn = graph.connect(store, read_only=not record)
     status = graph.statuses(conn, pair.source, pair.target)
-    conn.close()
     trusted = [r for r in pair.rules if status.get(r.id) == "trusted"]
+    at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    versions = engines.engine_versions(pair.source, pair.target)
 
     rows = []
     # One loaded session for the whole workload, with a budget sized for every query.
@@ -114,7 +148,27 @@ def run(workload: Path, pair: Pair, store: Path = graph.DEFAULT_STORE) -> dict:
                 "target_sql": conv.target_sql,
                 **({"source_error": engines.sanitize(plain.source)} if plain.verdict == SOURCE_ERROR else {}),
                 **({"plain_error": engines.sanitize(plain.target)} if plain.verdict == TARGET_ERROR else {}),
+                "_run": {"verdict": ours.verdict, "source": ours.source, "target": ours.target, "engines": versions},
             })
+
+    if record:
+        wid = workload.name
+        graph.add_workload(conn, wid, stored_path(workload, store))
+        for q, r in zip(queries, rows, strict=True):
+            qid = f"{wid}:{pair.name}:{q.name}"
+            graph.add_query(conn, wid, qid, q.name, q.intent, q.sql, pair.name)
+            previous = graph.current_conversion(conn, qid)
+            new_id = f"{qid}@{at}#{uuid.uuid4().hex[:8]}"
+            graph.add_conversion(
+                conn, new_id, qid, pair.name, r["target_sql"], r["querymem"], r["bucket"], at,
+                r["rules"], r["traps"] + r["gates"], r["_run"],
+            )
+            if previous:
+                # Keep history: a re-run revises the last result, so a quarantine's blast radius survives it.
+                graph.revise(conn, previous, new_id)
+    conn.close()
+    for r in rows:
+        del r["_run"]
 
     totals = {b: sum(r["bucket"] == b for r in rows) for b in BUCKETS}
     valid = len(rows) - totals["invalid_query"]
