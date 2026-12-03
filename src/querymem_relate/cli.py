@@ -236,7 +236,9 @@ def cmd_eval(args) -> int:
     on_default = Path(args.store).resolve() == graph.DEFAULT_STORE.resolve()
     out = Path(args.workload) / name if on_default else Path(args.store).resolve().parent / f"{Path(args.workload).name}.{name}"
     out.write_text(json.dumps(jsonable(report), indent=2, default=str, ensure_ascii=False) + "\n")
-    return _emit({"headline": report["headline"], "totals": report["totals"], "report": str(out)})
+    differ = [{"query": q["name"], "bucket": q["bucket"], "rules": q["rules"], "traps": q["traps"]}
+              for q in report["queries"] if q["bucket"] != "correct"]
+    return _emit({"headline": report["headline"], "totals": report["totals"], "not_correct_with_plain_transpile": differ, "report": str(out)})
 
 
 def _known_rule(rule_id: str, store: str | None = None):
