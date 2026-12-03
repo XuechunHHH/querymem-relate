@@ -1,0 +1,57 @@
+version = 1
+revision = 3
+requires-python = ">=3.12"
+
+[[package]]
+name = "duckdb"
+version = "2.0.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/49/d8/ebb8ff07c617d1a8c25e7f7718a6955d2d5f7e539ec5219be1da478c0a42/duckdb-2.0.1.tar.gz", hash = "sha256:5b3f493140e35b75298ee0fc606d98e3065e8601e64fe81b09326de7a6fd68e0", size = 16997227, upload-time = "2026-11-20T13:35:52.22Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/04/85/8ab6983bde86459bc7cc6a9b0d6bd5eaafa5a7f73a4bb492126dc9971b68/duckdb-2.0.1-cp312-abi3-macosx_10_15_universal2.whl", hash = "sha256:4c70c88a9cfb4dc6d4b1892da39a2974e6b51b67845cc12e192a99ec4e41b211", size = 37990428, upload-time = "2026-11-20T13:35:34.134Z" },
+    { url = "https://files.pythonhosted.org/packages/03/5b/88790e943df7bb760ed6075f378e9b2792c743b0f3ce7700db15d6165e1a/duckdb-2.0.1-cp312-abi3-macosx_10_15_x86_64.whl", hash = "sha256:f9458590d4f88d3c862393e3f709c097dc61dcb68533cc895b5d91545736bed6", size = 20235203, upload-time = "2026-11-20T13:35:36.724Z" },
+    { url = "https://files.pythonhosted.org/packages/88/f3/3c0a8de9668307610439dab9c113f067252b4b2b35288409ebfb7c7478bb/duckdb-2.0.1-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:68ff6c4ff3dda16762019db0591ee775954094c266f99e16212884a4e656009d", size = 18043168, upload-time = "2026-11-20T13:35:39.62Z" },
+    { url = "https://files.pythonhosted.org/packages/2c/d2/65e72713f60b02d93798f012faedf364e9cbc5e6b7ef123392872f779dfe/duckdb-2.0.1-cp312-abi3-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:ba06918b64d4061bd9ed722dc10adf66f9a10f96426e2403db93a36f590ba3dc", size = 22209956, upload-time = "2026-11-20T13:35:42.236Z" },
+    { url = "https://files.pythonhosted.org/packages/0d/3e/da0560077b09e964a42c9e4ec735610aaf24e8f010aa46d33c3ef62760e1/duckdb-2.0.1-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:39ffeb136abed770a496e5592a464f18a07b1543e7ddb1ff6453215e179f1647", size = 24944619, upload-time = "2026-11-20T13:35:45.136Z" },
+    { url = "https://files.pythonhosted.org/packages/64/24/ef16dd65e70af5d8f8ea23a948f69354a86a13f47b8727a9c1d084e1fd67/duckdb-2.0.1-cp312-abi3-win_amd64.whl", hash = "sha256:67a7dab509897ec1f1d46283783edb8fdc005f02fde6e263fb77a8a3bf7f1b85", size = 16139439, upload-time = "2026-11-20T13:35:47.651Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/3c/91080f5428794a647be62f18eb74e8592c08a23c566ec5eb3f7f7daafcc7/duckdb-2.0.1-cp312-abi3-win_arm64.whl", hash = "sha256:c73e8f28853c66d0590ec1bd35ee6ef837ccd50fa4b429149f79ec57e0f0556a", size = 15783028, upload-time = "2026-11-20T13:35:49.872Z" },
+]
+
+[[package]]
+name = "querymem-relate"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "duckdb" },
+    { name = "relate-db" },
+    { name = "sqlglot" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "duckdb", specifier = ">=2.0.1" },
+    { name = "relate-db", specifier = ">=1.5.0" },
+    { name = "sqlglot", specifier = ">=30.37.0" },
+]
+
+[[package]]
+name = "relate-db"
+version = "1.5.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/a3/d1/e7b91b9e727d3b69726e0bbf74a62a894b79cee0a590f0256a2c89f65b32/relate_db-1.5.0.tar.gz", hash = "sha256:fc3b56d66a0f29540d021ef3c0b6cef8befe10be17f8dd7a9136846622774ab5", size = 6209503, upload-time = "2026-12-01T08:55:53.155Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/04/ae/beed952c7e6143085157bef131e012413fec9b191e3ebe8059351ab613f4/relate_db-1.5.0-cp39-abi3-macosx_10_12_x86_64.whl", hash = "sha256:60f24db2c5e24d8f083c059c0c5084a32c678dad562fcd6516dd42062804487d", size = 10630278, upload-time = "2026-12-01T08:55:41.4Z" },
+    { url = "https://files.pythonhosted.org/packages/eb/a3/cd4399084e28cb97c093a60d2a24070505b71733bc8cb842a1c52bacaf5d/relate_db-1.5.0-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:ba3f326555b3ec58ca63032526b9c994cc0a0b5d10ad0919e70faf34da109ede", size = 9845878, upload-time = "2026-12-01T08:55:44.208Z" },
+    { url = "https://files.pythonhosted.org/packages/64/4b/9f5d05bbd2002b4aa84af2382e9d7c8f9a24e24b228349abb0bf221ace16/relate_db-1.5.0-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:22dfb9ebf8513ba26c13b7c25a79e13ac439f081c73548c3440bb95923fa9100", size = 10428452, upload-time = "2026-12-01T08:55:46.317Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/a2/1132a6d508f1f60d196c36048de57b34d8ece4390bf5f5ac036add19d227/relate_db-1.5.0-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:db0d10a7d2d059f3d7aaf2a96e0358f40e9c92959a9db2c7aaac0c9bc90a5dd2", size = 11012330, upload-time = "2026-12-01T08:55:48.695Z" },
+    { url = "https://files.pythonhosted.org/packages/84/5d/f95b93815422830b4a169568d59b669d8e6170c6baaba1782939ce8f394a/relate_db-1.5.0-cp39-abi3-win_amd64.whl", hash = "sha256:6f062f780d43410f780b4cba29fed40b9cf6cd66d0b45b9a3782810ad4798497", size = 10864578, upload-time = "2026-12-01T08:55:50.926Z" },
+]
+
+[[package]]
+name = "sqlglot"
+version = "30.37.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/78/3c/6257808aaf5d2fa1742b0d60343c5014307c37229e8ec2d718ca3f0e3191/sqlglot-30.37.0.tar.gz", hash = "sha256:dab5ec0a1d48b0cb1bcda132e7a5d2d5e85c0fe5104e405152a3f64d924e6131", size = 6327876, upload-time = "2026-12-02T14:52:56.381Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/73/52/d243f209cf1a1e4a0ff71676c75817ad74c4e25bc1e77f328e2af7cb95ff/sqlglot-30.37.0-py3-none-any.whl", hash = "sha256:0312d24e4776d03771c815f25c7570b848951afce5b5a2d81845f8960d9f1d6c", size = 863884, upload-time = "2026-12-02T14:52:54.393Z" },
+]
