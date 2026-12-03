@@ -51,7 +51,17 @@ uv run querymem check "SELECT customer, qty / boxes, CAST(price AS INTEGER) FROM
 - `verification`: the raw comparison (`verdict` is `PASS`, `MISMATCH`, `SOURCE_ERROR`, or `TARGET_ERROR`) and the rows both engines returned. On `unverified` it has `error` and `note` instead of rows. `ordered` is true when the query has a top-level ORDER BY. `order_checked` is true when the sort columns are in the result, so their order was compared too. Tied rows may come back in any order.
 - `next`: the follow-up command.
 
-It exits with 1 on `block`, `mismatch`, or `unverified`, and with 2 on bad input or an engine that cannot run. Errors after argument parsing are JSON too: `{"error": {"code", "message", "fix"}}`. Every statement on every engine has a 10 second deadline that the SQL cannot turn off.
+It exits with 1 on `block`, `mismatch`, or `unverified`, and with 2 on bad input or an engine that cannot run. Errors after argument parsing are JSON too: `{"error": {"code", "message", "fix"}}`.
+
+Limits for checked SQL, on every engine, that the SQL cannot turn off:
+
+- **Time.** 10 seconds per statement, and 30 seconds for the whole check (setup plus query, both engines).
+- **Statements.** At most 1,000 per check.
+- **Result size.** At most 100,000 rows or 64 MB per result.
+
+A check that hits a limit is `unverified`, with the reason.
+
+Results compare by value. Two engines never return identical Python values, so representation differences are folded, for example `1.0` vs `1.000`, or reordered JSON keys. For Postgres to DuckDB, bool, date, timestamp, and bytes must also keep their type, since both engines have those types. JSON values compare as JSON, so JSON `null` is not SQL NULL.
 
 In the example, typed conversion fixes the integer division and `R-CAST-TRUNC` fixes the cast, but the `T-ILIKE-UNICODE` trap fires. DuckDB returns an extra `ÉLODIE` row that SQLite does not.
 
@@ -73,8 +83,8 @@ No Docker. The extra installs [pgserver](https://github.com/orm011/pgserver), wh
 
 - **Where it runs.** The first Postgres check in a process starts a private server in a temp directory. On macOS and Linux it listens on a Unix socket in a 0700 directory, with no TCP port. The server and its directory are deleted at exit, including on SIGTERM, SIGHUP, and Ctrl-C. SIGKILL cannot be caught and leaves them behind.
 - **Locale.** Checks run in a database created with the `en_US.UTF-8` locale, so the machine needs that locale. If it is missing, `check` returns `ENGINE_START_FAILED` with the fix.
-- **Privileges.** Checked SQL is untrusted. On Postgres it runs as a non-superuser role with no CREATE on the database, in a schema that the server's admin creates for the check and drops afterwards. A superuser could run shell commands with `COPY ... TO PROGRAM`. SQLite cannot `ATTACH` files. DuckDB has external access off, a 2 GB memory limit, and 4 threads.
-- **PG_DSN.** Set `PG_DSN` to use another Postgres instead, for example a newer version. Point it only at a disposable database: checked SQL runs with that role's privileges. The role needs CONNECT and CREATE on the database. A role that is a superuser, has CREATEROLE or BYPASSRLS, or belongs to `pg_execute_server_program`, `pg_read_server_files`, or `pg_write_server_files` is refused.
+- **Privileges.** Checked SQL is untrusted. On Postgres it runs as a non-superuser role with no CREATE on the database, in a schema that the server's admin creates for the check and drops afterwards. A superuser could run shell commands with `COPY ... TO PROGRAM`. SQLite cannot `ATTACH` files. DuckDB has external access off, a 2 GB memory limit, and 4 threads. It spills to a private temp directory capped at 1 GB, which is removed after the check.
+- **PG_DSN.** Set `PG_DSN` to use another Postgres instead, for example a newer version. Point it only at a disposable database: checked SQL runs with that role's privileges. The role needs CONNECT and CREATE on the database. A role that is, or through membership can `SET ROLE` to, a superuser, a role with CREATEROLE or BYPASSRLS, or `pg_execute_server_program`, `pg_read_server_files`, or `pg_write_server_files` is refused.
 - **Windows.** pgserver listens on 127.0.0.1 with trust auth there, so any local process can connect while a check runs. Prefer macOS or Linux, or `PG_DSN`.
 - **Root.** pgserver changes the host when run as root (it adds a system user and opens directory permissions), so querymem refuses to start it as root. Use a normal user, or `PG_DSN`.
 
@@ -91,8 +101,9 @@ uv run querymem seed
 
 Known limits of pgserver:
 
-- Its last release was June 2024, so Postgres is frozen at 16.2 and misses later 16.x security fixes. That is acceptable for a disposable local checker. Use `PG_DSN` for a newer Postgres, still on a disposable database.
-- Wheels exist for Python 3.12 and earlier on macOS, Linux x86_64, and Windows. There is no Linux aarch64 wheel.
+- Its last release was June 2024, so Postgres is frozen at 16.2 and misses later 16.x security fixes. The isolation of checked SQL relies on that server's privilege checks. That is acceptable for a disposable local checker. Use `PG_DSN` for a current Postgres, still on a disposable database.
+- Wheels exist for Python 3.12 and earlier on macOS, Linux x86_64, and Windows. There is no Linux aarch64 wheel. On that platform the extra installs only the Postgres driver, so set `PG_DSN`.
+- psycopg reads a whole Postgres result into memory before the size cap applies. So the cap bounds what is compared, not the driver's memory.
 
 ## Where the data lives
 

@@ -74,6 +74,8 @@ class Pair:
     rules: list[Rule]
     traps: list[Trap]
     gates: list[Gate]
+    # Both engines have real bool, date, timestamp, and bytes types, so results compare them strictly.
+    strict_types: bool = False
 
     @property
     def name(self) -> str:

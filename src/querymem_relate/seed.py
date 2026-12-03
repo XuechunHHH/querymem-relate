@@ -23,9 +23,10 @@ def _diff(pair: Pair, test: Test, target_sql: str) -> DiffResult:
     order = convert(test.sql, pair, test.setup, rules=[]).order_keys
     try:
         with engines.executors(pair.source, pair.target, test.setup) as (src, tgt):
-            return differential_check(src, tgt, test.sql, target_sql, order_keys=order)
+            return differential_check(src, tgt, test.sql, target_sql, order_keys=order, strict=pair.strict_types)
     except engines.SetupError as e:
-        return DiffResult(SOURCE_ERROR, source=str(e))
+        # Same mapping as `check`: setup that runs on the source but not the target is a target error.
+        return DiffResult(TARGET_ERROR if e.side == pair.target else SOURCE_ERROR, target=str(e))
 
 
 def seed_pair(conn, pair: Pair, at: str) -> dict:
@@ -134,18 +135,20 @@ def seed(path: Path = graph.DEFAULT_STORE, pairs: dict[str, Pair] | None = None,
     at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     report: dict = {"store": str(path), "pairs": {}}
     try:
-        for name, pair in pairs.items():
-            if name in missing:
-                report["pairs"][name] = {"skipped": "engine not installed", "fix": missing[name]}
-                continue
-            try:
-                report["pairs"][name] = seed_pair(conn, pair, at)
-            except engines.EngineError as e:
-                report["pairs"][name] = {"skipped": str(e), "fix": e.fix}
+        try:
+            for name, pair in pairs.items():
+                if name in missing:
+                    report["pairs"][name] = {"skipped": "engine not installed", "fix": missing[name]}
+                    continue
+                try:
+                    report["pairs"][name] = seed_pair(conn, pair, at)
+                except engines.EngineError as e:
+                    report["pairs"][name] = {"skipped": str(e), "fix": e.fix}
+        finally:
+            conn.close()
+        if not allow_partial and any("skipped" in p for p in report["pairs"].values()):
+            raise SeedIncomplete(report)
+        os.replace(tmp, path)
     finally:
-        conn.close()
-    if not allow_partial and any("skipped" in p for p in report["pairs"].values()):
-        tmp.unlink(missing_ok=True)
-        raise SeedIncomplete(report)
-    os.replace(tmp, path)
+        tmp.unlink(missing_ok=True)  # gone after os.replace; removed on any failure
     return report

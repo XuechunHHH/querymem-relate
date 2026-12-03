@@ -9,6 +9,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.annotate_types import annotate_types
 from sqlglot.optimizer.qualify import qualify
+from sqlglot.optimizer.scope import traverse_scope
 
 from querymem_relate.engines import schema_from_setup
 from querymem_relate.knowledge import Pair, Rule
@@ -33,21 +34,50 @@ def naive(sql: str, pair: Pair) -> str:
     return ";\n".join(sqlglot.transpile(sql, read=pair.source, write=pair.target))
 
 
+def parse(sql: str, dialect: str) -> list[exp.Expression]:
+    """Parsed statements, without the None that sqlglot returns for an empty statement (`;;`)."""
+    return [s for s in sqlglot.parse(sql, read=dialect) if s is not None] if sql.strip() else []
+
+
+def _mark_declared_types(stmt: exp.Expression, schema: dict) -> None:
+    """Record the setup-declared type on each column that reads a base table. sqlglot's annotated
+    type also covers subquery and CTE columns, which it types by its own rules, not the engine's."""
+    try:
+        scopes = traverse_scope(stmt)
+    except Exception:  # noqa: BLE001 - no scope information just means no declared types
+        return
+    for scope in scopes:
+        for col in scope.columns:
+            source = scope.sources.get(col.table)
+            if isinstance(source, exp.Table) and source.name in schema:
+                declared = schema[source.name].get(col.name)
+                if declared:
+                    col.meta["declared_type"] = declared
+
+
 def _typed(stmt: exp.Expression, schema: dict, dialect: str) -> exp.Expression:
     """Annotate types. Column types need qualified columns, which need the schema."""
     if schema:
         try:
             stmt = qualify(stmt, schema=schema, dialect=dialect, quote_identifiers=False, expand_stars=False)
+            _mark_declared_types(stmt, schema)
         except Exception:  # noqa: BLE001 - an unknown table just means columns stay untyped
             pass
     return annotate_types(stmt, schema=schema or None)
 
 
-def order_keys(stmt: exp.Expression) -> list[int] | None:
-    """Indexes of the result columns a top-level ORDER BY sorts on."""
+def order_keys(stmt: exp.Expression, schema: dict | None = None, dialect: str | None = None) -> list[int] | None:
+    """Indexes of the result columns a top-level ORDER BY sorts on. [] when they cannot be found,
+    which makes the comparison check whole rows in sequence."""
     order = stmt.args.get("order")
     if not order:
         return None
+    if isinstance(stmt, exp.Select) and any(isinstance(p, exp.Star) for p in stmt.expressions) and schema:
+        try:  # SELECT * ORDER BY s: expand the star from the setup schema to find s
+            stmt = qualify(stmt.copy(), schema=schema, dialect=dialect, quote_identifiers=False, expand_stars=True)
+            order = stmt.args.get("order")
+        except Exception:  # noqa: BLE001
+            return []
     if not isinstance(stmt, exp.Select) or any(isinstance(p, exp.Star) for p in stmt.expressions):
         return []
     names = [p.alias_or_name for p in stmt.expressions]
@@ -57,7 +87,7 @@ def order_keys(stmt: exp.Expression) -> list[int] | None:
         k = o.this
         if isinstance(k, exp.Literal) and k.is_int and 1 <= int(k.this) <= len(names):
             keys.append(int(k.this) - 1)
-        elif isinstance(k, exp.Column) and not k.table and k.name in names:
+        elif isinstance(k, exp.Column) and k.name in names and (not k.table or names.count(k.name) == 1):
             keys.append(names.index(k.name))
         elif k.sql() in sqls:
             keys.append(sqls.index(k.sql()))
@@ -71,11 +101,11 @@ def convert(sql: str, pair: Pair, setup: str = "", rules: list[Rule] | None = No
     rules = pair.rules if rules is None else rules
     schema = schema_from_setup(setup, pair.source)
     out = Conversion(target_sql="", naive_sql=naive(sql, pair))
-    parsed = sqlglot.parse(sql, read=pair.source)
-    out.order_keys = order_keys(parsed[-1]) if parsed else None
+    parsed = parse(sql, pair.source)
+    out.order_keys = order_keys(parsed[-1], schema, pair.source) if parsed else None
 
     # The schema usually comes from --setup, so gates and column-type traps check it too.
-    ddl_nodes = [n for s in (sqlglot.parse(setup, read=pair.source) if setup.strip() else []) for n in s.walk()]
+    ddl_nodes = [n for s in parse(setup, pair.source) for n in s.walk()]
     for gate in pair.gates:
         if any(gate.match(n) for n in ddl_nodes):
             out.gates.append(gate.id)

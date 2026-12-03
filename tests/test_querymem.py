@@ -84,6 +84,94 @@ def test_sanitize_hides_local_paths():
     assert str(Path.home()) not in out and tempfile.gettempdir() not in out
 
 
+def test_null_compares_only_to_null():
+    for other in (0, 0.0, float("nan"), "None", ""):
+        assert not rows_match([(None,)], [(other,)]), other
+    assert not rows_match([(None, 1)], [(1, None)])
+    assert rows_match([(None,)], [(None,)])
+
+
+def test_json_integers_stay_exact():
+    J = engines.JsonText
+    assert not rows_match([(J('{"id": 12345678901234567}'),)], [(J('{"id": 1.2345678901234568e+16}'),)])
+    assert rows_match([(J('{"a": 2, "b": 1}'),)], [(J('{"b":1,"a":2.0}'),)])
+
+
+def test_json_is_not_null_or_text():
+    J = engines.JsonText
+    assert not rows_match([(J("null"),)], [(None,)])
+    assert not rows_match([(J('"a"'),)], [("a",)])
+
+
+def test_strict_types_keep_bool_date_bytes_apart():
+    import datetime as dt
+
+    cases = [(True, 1), (dt.date(2024, 1, 1), dt.datetime(2024, 1, 1)), (b"hi", "hi")]
+    for a, b in cases:
+        assert rows_match([(a,)], [(b,)]), (a, b)  # loose, for SQLite
+        assert not rows_match([(a,)], [(b,)], strict=True), (a, b)
+
+
+def test_unknown_order_keys_compare_whole_rows():
+    assert not rows_match([(1,), (2,)], [(2,), (1,)], order_keys=[])
+    assert rows_match([(1,), (2,)], [(2,), (1,)])
+
+
+def test_check_budget_and_statement_cap(monkeypatch):
+    monkeypatch.setattr(engines, "CHECK_TIMEOUT_S", 1.0)
+    with engines.executors("sqlite", "duckdb") as (src, _tgt):
+        slow = "WITH RECURSIVE r(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM r WHERE x < 3000000) SELECT count(*) FROM r"
+        with pytest.raises(engines.StatementTimeout):
+            src(";".join([slow] * 10))
+    monkeypatch.setattr(engines, "MAX_STATEMENTS", 3)
+    with engines.executors("sqlite", "duckdb") as (src, _tgt):
+        with pytest.raises(engines.ResourceLimit):
+            src("SELECT 1; SELECT 2; SELECT 3; SELECT 4")
+
+
+def test_result_size_cap(monkeypatch):
+    monkeypatch.setattr(engines, "MAX_RESULT_ROWS", 100)
+    with engines.executors("sqlite", "duckdb") as (_src, tgt):
+        with pytest.raises(engines.ResourceLimit):
+            tgt("SELECT * FROM range(1000)")
+
+
+def test_duckdb_spills_to_a_private_capped_dir():
+    with engines.executors("sqlite", "duckdb") as (_src, tgt):
+        spill, cap = tgt("SELECT current_setting('temp_directory'), current_setting('max_temp_directory_size')")[0]
+        assert "querymem-duckdb-" in spill and Path(spill).is_dir()
+        assert cap.startswith(("1.0 GiB", "953.6 MiB", "1GB", "1.0GB")) or "GiB" in cap or "MiB" in cap
+    assert not Path(spill).exists()
+
+
+def test_empty_statements_do_not_crash(store, capsys, tmp_path):
+    (tmp_path / "e.sql").write_text("CREATE TABLE t(x INT);; INSERT INTO t VALUES (1);")
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT x FROM t;;", "--setup", str(tmp_path / "e.sql"))
+    assert (code, out["verdict"]) == (0, "safe")
+
+
+def test_setup_that_does_not_parse(store, capsys, tmp_path):
+    (tmp_path / "bad.sql").write_text("CREATE TABLE t(i INT;")
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT 1", "--setup", str(tmp_path / "bad.sql"))
+    assert (code, out["error"]["code"]) == (2, "SETUP_ERROR")
+
+
+def test_seed_cleans_temp_store_on_failure(tmp_path, monkeypatch):
+    def boom(*_a, **_k):
+        raise ValueError("matcher bug")
+
+    monkeypatch.setattr(seed_mod, "seed_pair", boom)
+    with pytest.raises(ValueError):
+        seed_mod.seed(tmp_path / "q.rl", {"sqlite->duckdb": SQLITE})
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_select_star_order_is_checked(store, capsys, tmp_path):
+    (tmp_path / "o.sql").write_text("CREATE TABLE t(n INT, s TEXT); INSERT INTO t VALUES (1, 'a'), (2, 'b');")
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT * FROM t ORDER BY s", "--setup", str(tmp_path / "o.sql"))
+    assert (code, out["verdict"], out["verification"]["order_checked"]) == (0, "safe", True)
+
+
 def test_order_checks_keys_not_ties():
     src = [(0, 1), (0, 2), (1, 3)]
     assert rows_match(src, [(0, 2), (0, 1), (1, 3)], order_keys=[0])  # ties may come back in any order
@@ -261,6 +349,11 @@ def test_postgres_no_false_positives(store, capsys, tmp_path):
     (tmp_path / "i.sql").write_text("CREATE TABLE t(x INT); INSERT INTO t VALUES (2),(3);")
     code, out = run(capsys, "--store", s, "check", "SELECT round(avg(x)) FROM t", "--from", "postgres", "--setup", str(tmp_path / "i.sql"))
     assert (code, out["verdict"], out["rules"]) == (0, "safe", [])
+    # Subquery and CTE columns that sqlglot types as DOUBLE are numeric in Postgres: no rewrite.
+    code, out = run(capsys, "--store", s, "check", "SELECT round(a) FROM (SELECT avg(x) AS a FROM t) q", "--from", "postgres", "--setup", str(tmp_path / "i.sql"))
+    assert (code, out["verdict"], out["rules"]) == (0, "safe", [])
+    code, out = run(capsys, "--store", s, "check", "WITH c AS (SELECT 2.5 AS a) SELECT round(a) FROM c", "--from", "postgres")
+    assert (code, out["verdict"], out["rules"]) == (0, "safe", [])
     # An unknown function is not a missing table.
     code, out = run(capsys, "--store", s, "check", "SELECT no_such_fn(1)", "--from", "postgres")
     assert out["verdict"] == "unverified" and "--setup" not in out["verification"]["note"]
@@ -277,6 +370,33 @@ def test_postgres_nan_output_is_strict_json(store, capsys, tmp_path):
 def test_postgres_jsonb_build_is_a_gate(store, capsys):
     code, out = run(capsys, "--store", str(store[0]), "check", "SELECT jsonb_build_object('a', 1, 'a', 2)->>'a'", "--from", "postgres")
     assert (code, out["verdict"], [g["id"] for g in out["gates"]]) == (1, "block", ["PG-G-JSONB-BUILD"])
+
+
+@needs_pg
+def test_postgres_strict_types_and_json_null(store, capsys):
+    s = str(store[0])
+    code, out = run(capsys, "--store", s, "check", "SELECT 'null'::jsonb, '\"a\"'::jsonb, true", "--from", "postgres")
+    assert (code, out["verdict"]) == (0, "safe")
+    with engines.executors("postgres", "duckdb") as (src, tgt):
+        from querymem_relate.differential import differential_check
+
+        d = differential_check(src, tgt, "SELECT 1 > 0, DATE '2024-01-01'", "SELECT 1, TIMESTAMP '2024-01-01'", strict=True)
+        assert d.verdict == "MISMATCH"
+
+
+@needs_pg
+def test_postgres_collation_trap_covers_greatest(store, capsys, tmp_path):
+    (tmp_path / "g.sql").write_text("CREATE TABLE t(s TEXT); INSERT INTO t VALUES ('a'),('B');")
+    _code, out = run(capsys, "--store", str(store[0]), "check", "SELECT greatest(s, 'b') FROM t", "--from", "postgres", "--setup", str(tmp_path / "g.sql"))
+    assert [t["id"] for t in out["traps"]] == ["PG-T-COLLATION"]
+
+
+@needs_pg
+def test_seed_maps_target_setup_failure():
+    from querymem_relate.knowledge import PAIRS as P
+
+    d = seed_mod._diff(P["postgres->duckdb"], Test("SELECT id FROM s", "CREATE TABLE s(id SERIAL); INSERT INTO s DEFAULT VALUES;"), "SELECT id FROM s")
+    assert d.verdict == "TARGET_ERROR"
 
 
 @needs_pg
@@ -348,8 +468,15 @@ def test_postgres_dangerous_dsn_roles_refused(monkeypatch):
         admin_uri = engines._pg_server.get_uri()  # pgserver's own superuser
     with psycopg.connect(admin_uri, autocommit=True) as admin:
         admin.execute("DROP ROLE IF EXISTS qm_ops; CREATE ROLE qm_ops LOGIN NOSUPERUSER; GRANT pg_execute_server_program TO qm_ops")
+        # NOSUPERUSER itself, but a member of postgres, so checked SQL could SET ROLE postgres.
+        admin.execute("DROP ROLE IF EXISTS qm_inherits; CREATE ROLE qm_inherits LOGIN NOSUPERUSER IN ROLE postgres")
     monkeypatch.setattr(engines, "_pg_admin_dsn", None)
-    for dsn, held in ((admin_uri, "superuser"), (make_conninfo(admin_uri, user="qm_ops"), "pg_execute_server_program")):
+    cases = (
+        (admin_uri, "postgres"),
+        (make_conninfo(admin_uri, user="qm_ops"), "pg_execute_server_program"),
+        (make_conninfo(admin_uri, user="qm_inherits"), "postgres"),
+    )
+    for dsn, held in cases:
         monkeypatch.setenv("PG_DSN", dsn)
         monkeypatch.setattr(engines, "_pg_dsn_cache", None)
         with pytest.raises(engines.EngineError, match=held):

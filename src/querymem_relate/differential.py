@@ -10,9 +10,12 @@ normalize_value folds representation differences away and only semantic differen
   be exactly equal, so a bigint that turns into a lossy double above 2^53 is caught. Two exact
   values must be equal, so DECIMAL(18,3) rounding is still caught.
 - NaN and infinities become tagged values, since NaN != NaN. Text 'NaN' stays text.
-- JSON objects and arrays become canonical text: sorted keys, and numbers in canonical form, so
-  {"a": 2} matches {"a": 2.0}.
-- Dates become ISO strings, with a midnight time trimmed. Bytes become UTF-8 text when valid.
+- JSON values (JsonText from the engines) become canonical text: sorted keys, integers exact,
+  floats at 15 digits. They are tagged, so JSON null is not SQL NULL and JSON "a" is not text 'a'.
+- Loose mode (the default, for SQLite, which has no bool, date, or blob types): bool folds into
+  numbers, a midnight timestamp equals its date, and bytes equal their UTF-8 text.
+- Strict mode (`strict=True`, for pairs where both engines have those types): bool, date,
+  timestamp, and bytes stay distinct, so a conversion that changes the result type is caught.
 """
 
 from __future__ import annotations
@@ -70,7 +73,8 @@ def _nonfinite(v: float | decimal.Decimal) -> NonFinite | None:
 
 
 def _json_canon(v: Any) -> Any:
-    """Numbers inside JSON in one form, so 2 and 2.0 and 1e20 and 100000000000000000000 match."""
+    """Numbers inside JSON in one form: integers exact, floats at 15 digits. So 2 matches 2.0, but
+    a 17-digit id that turned into a lossy double does not."""
     if isinstance(v, dict):
         return {k: _json_canon(x) for k, x in v.items()}
     if isinstance(v, list):
@@ -81,16 +85,33 @@ def _json_canon(v: Any) -> Any:
         nf = _nonfinite(v) if not isinstance(v, int) else None
         if nf:
             return nf.name
-        d = decimal.Decimal(repr(v)) if isinstance(v, float) else decimal.Decimal(v)
-        return {"$num": str(_round(d))}
+        if isinstance(v, float):
+            d = decimal.Decimal(repr(v))
+            return {"$num": str(_round(d)) if d != d.to_integral_value() else str(_canon(d))}
+        return {"$num": str(_canon(decimal.Decimal(v)))}
     return str(v)
 
 
-def normalize_value(v: Any) -> Any:
+@dataclass(frozen=True)
+class Tagged:
+    """A value whose type must match too: JSON always, and bool, date, timestamp, bytes in strict mode."""
+
+    kind: str
+    value: Any
+
+
+def normalize_value(v: Any, strict: bool = False) -> Any:
+    from querymem_relate.engines import JsonText  # engines imports nothing from here
+
     if v is None:
         return None
+    if isinstance(v, JsonText):
+        try:
+            return Tagged("json", json.dumps(_json_canon(json.loads(v)), sort_keys=True, separators=(",", ":")))
+        except ValueError:
+            return Tagged("json", str(v))
     if isinstance(v, bool):
-        return decimal.Decimal(int(v))
+        return Tagged("bool", v) if strict else decimal.Decimal(int(v))
     if isinstance(v, float):
         return _nonfinite(v) or Approx(_canon(decimal.Decimal(repr(v))))
     if isinstance(v, (int, decimal.Decimal)):
@@ -100,10 +121,15 @@ def normalize_value(v: Any) -> Any:
         return json.dumps(_json_canon(v), sort_keys=True, separators=(",", ":"))
     if isinstance(v, datetime.datetime):
         s = v.isoformat(sep=" ")
+        if strict:
+            return Tagged("timestamp", s)
         return s[:-9] if s.endswith(" 00:00:00") else s
     if isinstance(v, datetime.date):
-        return v.isoformat()
-    if isinstance(v, bytes):
+        return Tagged("date", v.isoformat()) if strict else v.isoformat()
+    if isinstance(v, (bytes, memoryview)):
+        v = bytes(v)
+        if strict:
+            return Tagged("bytes", v.hex())
         try:
             return v.decode("utf-8")
         except UnicodeDecodeError:
@@ -153,32 +179,43 @@ def _multiset_equal(a: list[tuple], b: list[tuple]) -> bool:
         bucket = groups.get(tuple(_coarse(c) for c in row))
         if not bucket:
             return False
-        for i, cand in enumerate(bucket):
-            if _row_equal(row, cand):
-                bucket.pop(i)
-                break
-        else:
+        # Prefer an identical row, so a tolerant (Approx) match does not take a row that only an
+        # exact value could match. Greedy, so a rare valid pairing can still be missed; that fails
+        # safe as a false mismatch.
+        i = next((i for i, c in enumerate(bucket) if c == row), None)
+        if i is None:
+            i = next((i for i, c in enumerate(bucket) if _row_equal(row, c)), None)
+        if i is None:
             return False
+        bucket.pop(i)
     return True
 
 
-def rows_match(source_rows: list[tuple], target_rows: list[tuple], *, order_keys: list[int] | None = None) -> bool:
+def _pick(rows: list[tuple], keys: list[int]) -> list[tuple]:
+    return [tuple(r[i] for i in keys) for r in rows]
+
+
+def rows_match(
+    source_rows: list[tuple], target_rows: list[tuple], *, order_keys: list[int] | None = None, strict: bool = False
+) -> bool:
     """True if both result sets hold the same rows, compared as multisets.
 
-    `order_keys` lists the result columns of a top-level ORDER BY. When given, the sequence of
-    those columns must also match. Tied rows may come back in any order, so only the key columns
-    are compared in sequence.
+    `order_keys` is None when the query has no top-level ORDER BY. Otherwise it lists the result
+    columns the ORDER BY sorts on, whose sequence must also match, so tied rows may come back in
+    any order. An empty list means the sort columns are unknown, so whole rows must match in
+    sequence. That fails safe: ties can then give a false mismatch, never a false pass.
     """
     if len(source_rows) != len(target_rows):
         return False
-    norm_s = [tuple(normalize_value(c) for c in row) for row in source_rows]
-    norm_t = [tuple(normalize_value(c) for c in row) for row in target_rows]
+    norm_s = [tuple(normalize_value(c, strict) for c in row) for row in source_rows]
+    norm_t = [tuple(normalize_value(c, strict) for c in row) for row in target_rows]
     if not _multiset_equal(norm_s, norm_t):
         return False
-    if order_keys:
-        pick = lambda rows: [tuple(r[i] for i in order_keys) for r in rows]  # noqa: E731
-        return _rows_equal(pick(norm_s), pick(norm_t))
-    return True
+    if order_keys is None:
+        return True
+    if not order_keys:
+        return _rows_equal(norm_s, norm_t)
+    return _rows_equal(_pick(norm_s, order_keys), _pick(norm_t, order_keys))
 
 
 @dataclass
@@ -195,6 +232,7 @@ def differential_check(
     target_sql: str,
     *,
     order_keys: list[int] | None = None,
+    strict: bool = False,
     execute_only: bool = False,
 ) -> DiffResult:
     """Errors become verdicts, so one broken test never aborts a seed run."""
@@ -208,7 +246,7 @@ def differential_check(
         return DiffResult(TARGET_ERROR, source=src, target=str(e))
     if execute_only:
         return DiffResult(PASS, source=src, target=tgt)
-    return DiffResult(PASS if rows_match(src, tgt, order_keys=order_keys) else MISMATCH, source=src, target=tgt)
+    return DiffResult(PASS if rows_match(src, tgt, order_keys=order_keys, strict=strict) else MISMATCH, source=src, target=tgt)
 
 
 def jsonable(v: Any) -> Any:

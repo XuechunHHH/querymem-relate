@@ -15,7 +15,7 @@ from pathlib import Path
 import sqlglot
 
 from querymem_relate import engines, graph
-from querymem_relate.convert import convert
+from querymem_relate.convert import convert, parse
 from querymem_relate.differential import (
     PASS,
     SOURCE_ERROR,
@@ -63,14 +63,22 @@ def cmd_seed(args) -> int:
         )
 
 
+EXAMPLE_SETUP = {"sqlite": "examples/orders.sql", "postgres": "examples/products.pg.sql"}
+
+
 def cmd_check(args) -> int:
-    try:
-        setup = Path(args.setup).read_text() if args.setup else ""
-    except OSError as e:
-        return _error("SETUP_NOT_FOUND", f"Cannot read --setup file {args.setup}: {e.strerror}.", "Pass a path to a SQL file, for example examples/orders.sql.")
     pair = find_pair(args.source, args.target)
     if pair is None:
         return _error("UNKNOWN_PAIR", f"No knowledge for {args.source} -> {args.target}.", f"Use one of: {', '.join(PAIRS)}.")
+    try:
+        setup = Path(args.setup).read_text() if args.setup else ""
+    except OSError as e:
+        example = EXAMPLE_SETUP.get(pair.source, "a .sql file")
+        return _error("SETUP_NOT_FOUND", f"Cannot read --setup file {args.setup}: {e.strerror}.", f"Pass a path to a SQL file, for example {example}.")
+    try:
+        parse(setup, pair.source)
+    except sqlglot.errors.SqlglotError as e:
+        return _error("SETUP_ERROR", f"The --setup file does not parse: {str(e).splitlines()[0]}", f"Pass valid {engines.DISPLAY[pair.source]} SQL in --setup.")
     for engine in (pair.source, pair.target):
         if not engines.available(engine):
             return _error("ENGINE_UNAVAILABLE", f"The {engine} engine is not installed.", engines.install_hint(engine))
@@ -94,7 +102,7 @@ def cmd_check(args) -> int:
         conv = convert(args.sql, pair, setup, rules=trusted)
     except sqlglot.errors.SqlglotError as e:
         conn.close()
-        return _error("PARSE_ERROR", str(e).splitlines()[0], f"Pass valid {pair.source} SQL.")
+        return _error("PARSE_ERROR", str(e).splitlines()[0], f"Pass valid {engines.DISPLAY[pair.source]} SQL.")
 
     traps = [t for t in conv.traps if status.get(t) == "confirmed"]
     gates = [g for g in conv.gates if status.get(g) == "confirmed"]
@@ -103,7 +111,7 @@ def cmd_check(args) -> int:
 
     try:
         with engines.executors(pair.source, pair.target, setup) as (src, tgt):
-            diff = differential_check(src, tgt, args.sql, conv.target_sql, order_keys=conv.order_keys)
+            diff = differential_check(src, tgt, args.sql, conv.target_sql, order_keys=conv.order_keys, strict=pair.strict_types)
     except engines.EngineError as e:
         return _error("ENGINE_START_FAILED", str(e), e.fix)
     except engines.SetupError as e:
@@ -111,7 +119,7 @@ def cmd_check(args) -> int:
             fix = (
                 "Fix the --setup file so it runs on the source engine."
                 if e.side == pair.source
-                else f"The setup ran on {pair.source} but not on {pair.target}: it uses a construct with no {pair.target} equivalent."
+                else f"The setup ran on {engines.DISPLAY[pair.source]} but not on {engines.DISPLAY[pair.target]}: it uses a construct with no {engines.DISPLAY[pair.target]} equivalent."
             )
             return _error("SETUP_ERROR", str(e), fix)
         # A gate in the setup DDL is why the target rejected it. Report the block, not a setup bug.
@@ -122,7 +130,7 @@ def cmd_check(args) -> int:
     verification = {
         "verdict": diff.verdict,
         "ordered": conv.order_keys is not None,
-        "order_checked": bool(conv.order_keys),
+        "order_checked": conv.order_keys is not None,
     }
     if diff.verdict == SOURCE_ERROR:
         verification["error"] = engines.sanitize(diff.source)
@@ -194,7 +202,11 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("id")
     w.set_defaults(fn=cmd_why)
     args = ap.parse_args(argv)
-    return args.fn(args)
+    engines.install_signal_handlers()
+    try:
+        return args.fn(args)
+    except KeyboardInterrupt:
+        return _emit({"error": {"code": "INTERRUPTED", "message": "Interrupted.", "fix": "Run the command again."}}, 130)
 
 
 if __name__ == "__main__":

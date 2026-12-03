@@ -21,13 +21,15 @@ SERIAL_TYPES = {exp.DataType.Type.SERIAL, exp.DataType.Type.BIGSERIAL, exp.DataT
 
 def _postgres_float(node: exp.Expression) -> bool:
     """True only when Postgres itself types the value as float8 or float4: an explicit cast, or a
-    column declared that way. sqlglot types decimal literals and avg() as DOUBLE, but Postgres
-    types them as numeric, and numeric round() already rounds half away from zero like DuckDB."""
+    base-table column declared that way in the setup schema. sqlglot types decimal literals and
+    avg() as DOUBLE, also through a subquery or CTE column, but Postgres types them as numeric, and
+    numeric round() already rounds half away from zero like DuckDB."""
     while isinstance(node, (exp.Neg, exp.Paren)):  # -x::float8 parses as Neg(Cast)
         node = node.this
     if isinstance(node, exp.Cast):
         return node.to.this in FLOAT_TYPES
-    return isinstance(node, exp.Column) and is_type(node, FLOAT_TYPES)
+    declared = node.meta.get("declared_type") if isinstance(node, exp.Column) else None
+    return declared is not None and exp.DataType.build(declared, dialect="postgres").this in FLOAT_TYPES
 
 
 RULES = [
@@ -45,6 +47,9 @@ RULES = [
             # numeric, not float: both engines already round half away from zero
             Test("SELECT round(2.5), round(-2.5)"),
             Test("SELECT round(avg(x)), round(sum(x) / 2.0) FROM t", "CREATE TABLE t(x INT); INSERT INTO t VALUES (2),(3);"),
+            # sqlglot types these subquery and CTE columns as DOUBLE too
+            Test("SELECT round(a) FROM (SELECT avg(x) AS a FROM t) s", "CREATE TABLE t(x INT); INSERT INTO t VALUES (2),(3);"),
+            Test("WITH c AS (SELECT 2.5 AS a) SELECT round(a) FROM c"),
         ],
     ),
 ]
@@ -63,16 +68,18 @@ TRAPS = [
     Trap(
         "PG-T-COLLATION",
         "Postgres sorts and compares text with the database collation (here en_US). DuckDB compares bytes, "
-        "so ORDER BY, <, BETWEEN, min(), and max() on text differ.",
+        "so ORDER BY, <, BETWEEN, min(), max(), greatest(), and least() on text differ.",
         lambda n: (isinstance(n, exp.Ordered) and is_type(n.this, TEXT_TYPES))
         or (isinstance(n, (exp.LT, exp.LTE, exp.GT, exp.GTE)) and (is_type(n.this, TEXT_TYPES) or is_type(n.expression, TEXT_TYPES)))
         or (isinstance(n, exp.Between) and is_type(n.this, TEXT_TYPES))
-        or (isinstance(n, (exp.Min, exp.Max)) and is_type(n.this, TEXT_TYPES)),
+        or (isinstance(n, (exp.Min, exp.Max)) and is_type(n.this, TEXT_TYPES))
+        or (isinstance(n, (exp.Greatest, exp.Least)) and any(is_type(a, TEXT_TYPES) for a in [n.this, *n.expressions])),
         [
             Test("SELECT s FROM t ORDER BY s", "CREATE TABLE t(s TEXT); INSERT INTO t VALUES ('a'),('B'),('c'),('_x');"),
             Test("SELECT 'a' < 'B'"),
             Test("SELECT min(s), max(s) FROM t", "CREATE TABLE t(s TEXT); INSERT INTO t VALUES ('a'),('B');"),
             Test("SELECT s FROM t WHERE s BETWEEN 'a' AND 'c'", "CREATE TABLE t(s TEXT); INSERT INTO t VALUES ('a'),('B');"),
+            Test("SELECT greatest(s, 'b') FROM t", "CREATE TABLE t(s TEXT); INSERT INTO t VALUES ('a'),('B');"),
         ],
     ),
     Trap(
@@ -132,4 +139,4 @@ GATES = [
     ),
 ]
 
-PAIR = Pair("postgres", "duckdb", RULES, TRAPS, GATES)
+PAIR = Pair("postgres", "duckdb", RULES, TRAPS, GATES, strict_types=True)

@@ -17,11 +17,12 @@ deadline that the SQL cannot turn off:
 
 from __future__ import annotations
 
+import atexit
 import importlib.util
 import itertools
-import json
 import os
 import re
+import shutil
 import signal
 import sqlite3
 import sys
@@ -40,17 +41,30 @@ from sqlglot.tokens import TokenType
 
 Executor = Callable[[str], list[tuple]]
 
+# Limits for untrusted SQL. One check (setup plus query, on both engines) shares CHECK_TIMEOUT_S.
 STATEMENT_TIMEOUT_S = 10.0
+CHECK_TIMEOUT_S = 30.0
+MAX_STATEMENTS = 1000
+MAX_RESULT_ROWS = 100_000
+MAX_RESULT_BYTES = 64 * 1024 * 1024
+FETCH_BATCH = 1000
+
 PG_LOCALE = "en_US.UTF-8"
 PG_ROLE = "qm_runner"
-DUCKDB_CONFIG = {
+DUCKDB_SETTINGS = {
     "enable_external_access": False,
     "memory_limit": "2GB",
     "threads": 4,
-    "lock_configuration": True,
+    "max_temp_directory_size": "1GB",
 }
-# A PG_DSN role holding any of these can run programs or touch server files.
+# A PG_DSN role that can reach any of these, directly or through membership, can run programs or
+# touch server files.
 PG_DANGEROUS_ROLES = ("pg_execute_server_program", "pg_read_server_files", "pg_write_server_files")
+DISPLAY = {"sqlite": "SQLite", "postgres": "PostgreSQL", "duckdb": "DuckDB"}
+
+
+class JsonText(str):
+    """A json or jsonb value, kept as text so it stays distinct from SQL NULL and from plain text."""
 
 
 class EngineError(Exception):
@@ -71,6 +85,10 @@ class SetupError(Exception):
 
 class StatementTimeout(Exception):
     pass
+
+
+class ResourceLimit(Exception):
+    """Checked SQL hit a statement-count or result-size limit."""
 
 
 def sanitize(message: object) -> str:
@@ -120,30 +138,35 @@ def _pg_available() -> bool:
 
 
 def _pg_install_hint() -> str:
+    if os.environ.get("PG_DSN"):
+        return "PG_DSN needs the Postgres driver. Run `uv sync --extra postgres`."
+    if sys.platform == "linux" and os.uname().machine == "aarch64":
+        return "pgserver has no Linux aarch64 build. Set PG_DSN to a disposable Postgres."
     if sys.version_info >= (3, 13):
         return "pgserver needs Python 3.12 or earlier. Use the pinned 3.12 (`uv python pin 3.12`), or set PG_DSN."
     return "Run `uv sync --extra postgres`, or set PG_DSN."
 
 
-def _exit_cleanly_on_signals() -> None:
-    """pgserver deletes its server in an atexit hook, and atexit does not run when SIGTERM or
-    SIGHUP kills the process. Turn both into a normal exit so the server and its directory go."""
+def install_signal_handlers() -> None:
+    """atexit cleanup (pgserver's server, DuckDB spill directories) does not run when SIGTERM or
+    SIGHUP kills the process. Turn both into a normal exit so it does."""
     for sig, code in ((getattr(signal, "SIGTERM", None), 143), (getattr(signal, "SIGHUP", None), 129)):
         if sig is not None and signal.getsignal(sig) is signal.SIG_DFL:
             signal.signal(sig, lambda *_, code=code: sys.exit(code))
 
 
 def _check_dsn_role(conn) -> None:
-    row = conn.execute(
-        "SELECT rolsuper, rolcreaterole, rolbypassrls, "
-        + ", ".join(f"pg_has_role(current_user, '{r}', 'MEMBER')" for r in PG_DANGEROUS_ROLES)
-        + " FROM pg_roles WHERE rolname = current_user"
-    ).fetchone()
-    names = ["superuser", "CREATEROLE", "BYPASSRLS", *PG_DANGEROUS_ROLES]
-    held = [n for n, v in zip(names, row, strict=True) if v]
+    """Refuse a role that is, or can SET ROLE to, a superuser, a CREATEROLE or BYPASSRLS role, or a
+    role that runs programs or touches server files. Checked SQL can run SET ROLE itself."""
+    held = [r[0] for r in conn.execute(
+        "SELECT r.rolname FROM pg_roles r "
+        "WHERE (r.rolsuper OR r.rolcreaterole OR r.rolbypassrls OR r.rolname = ANY(%s)) "
+        "AND pg_has_role(current_user, r.oid, 'MEMBER') ORDER BY 1",
+        (list(PG_DANGEROUS_ROLES),),
+    ).fetchall()]
     if held:
         raise EngineError(
-            f"PG_DSN connects as a role with {', '.join(held)}, which lets checked SQL run programs or reach server files.",
+            f"PG_DSN's role can act as {', '.join(held)}, which lets checked SQL run programs or reach server files.",
             "Point PG_DSN at a disposable database with a plain role that has only CONNECT and CREATE on it.",
         )
 
@@ -177,7 +200,7 @@ def _pg_dsn() -> str:
         )
     import pgserver
 
-    _exit_cleanly_on_signals()
+    install_signal_handlers()
     try:
         _pg_server = pgserver.get_server(tempfile.mkdtemp(prefix="querymem-pg-"), cleanup_mode="delete")
         admin_uri = _pg_server.get_uri()
@@ -211,6 +234,7 @@ def _pg_session() -> Iterator:
             with psycopg.connect(_pg_admin_dsn, autocommit=True) as admin:
                 admin.execute(f"CREATE SCHEMA {schema} AUTHORIZATION {PG_ROLE}")
         conn = psycopg.connect(dsn, autocommit=True)
+        _load_json_as_text(conn)
         if not _pg_admin_dsn:
             conn.execute(f"CREATE SCHEMA {schema}")
         conn.execute(f"SET search_path TO {schema}")
@@ -223,6 +247,17 @@ def _pg_session() -> Iterator:
         yield conn
     finally:
         _pg_cleanup(conn, schema)
+
+
+def _load_json_as_text(conn) -> None:
+    from psycopg.types.string import TextLoader
+
+    class _JsonLoader(TextLoader):
+        def load(self, data):
+            return JsonText(super().load(data))
+
+    for name in ("json", "jsonb"):
+        conn.adapters.register_loader(name, _JsonLoader)
 
 
 def _pg_cleanup(conn, schema: str) -> None:
@@ -270,12 +305,26 @@ def _closing(factory) -> Iterator:
         conn.close()
 
 
+@contextmanager
+def _duckdb_session() -> Iterator:
+    """DuckDB spills to `temp_directory`, which defaults to `.tmp` in the caller's directory. Give
+    each connection a private, size-capped one, removed on close and at exit."""
+    spill = tempfile.mkdtemp(prefix="querymem-duckdb-")
+    atexit.register(shutil.rmtree, spill, True)
+    conn = duckdb.connect(config={**DUCKDB_SETTINGS, "temp_directory": spill, "lock_configuration": True})
+    try:
+        yield conn
+    finally:
+        conn.close()
+        shutil.rmtree(spill, ignore_errors=True)
+
+
 ENGINES: dict[str, Engine] = {
     "sqlite": Engine(
         "sqlite", lambda: True, lambda: _closing(_sqlite_connect), lambda _c: f"sqlite {sqlite3.sqlite_version}",
     ),
     "duckdb": Engine(
-        "duckdb", lambda: True, lambda: _closing(lambda: duckdb.connect(config=DUCKDB_CONFIG)),
+        "duckdb", lambda: True, _duckdb_session,
         lambda _c: f"duckdb {duckdb.__version__}", cancel=lambda c: c.interrupt(),
     ),
     "postgres": Engine(
@@ -299,12 +348,52 @@ def install_hint(engine: str) -> str:
     return _pg_install_hint() if engine == "postgres" else f"Run `{ENGINES[engine].install or 'uv sync'}`."
 
 
-def _execute(conn, stmt: str, dialect: str):
+@dataclass
+class Budget:
+    """Shared by every statement of one check, so N statements cannot take N times the limit."""
+
+    deadline: float
+    statements: int = 0
+
+    @classmethod
+    def new(cls) -> "Budget":
+        return cls(time.monotonic() + CHECK_TIMEOUT_S)
+
+    def next_timeout(self) -> float:
+        self.statements += 1
+        if self.statements > MAX_STATEMENTS:
+            raise ResourceLimit(f"more than {MAX_STATEMENTS} statements in one check")
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise StatementTimeout(f"check timed out after {CHECK_TIMEOUT_S:g} s")
+        return min(STATEMENT_TIMEOUT_S, remaining)
+
+
+def _size(row: tuple) -> int:
+    return sum(len(c) if isinstance(c, (str, bytes)) else 16 for c in row)
+
+
+def _fetch_capped(cur) -> list[tuple]:
+    """Fetch in batches and stop at the row and byte caps. psycopg buffers a whole result on the
+    client before the first fetch, so for Postgres this bounds what is kept and compared, not what
+    the driver received."""
+    rows: list[tuple] = []
+    size = 0
+    while batch := cur.fetchmany(FETCH_BATCH):
+        rows.extend(batch)
+        size += sum(_size(r) for r in batch)
+        if len(rows) > MAX_RESULT_ROWS or size > MAX_RESULT_BYTES:
+            raise ResourceLimit(f"result larger than {MAX_RESULT_ROWS} rows or {MAX_RESULT_BYTES // 2**20} MB")
+    return rows
+
+
+def _execute(conn, stmt: str, dialect: str, budget: Budget):
     """Run one statement with a deadline the SQL cannot change. sqlite checks it from a progress
     handler. duckdb and postgres are cancelled from a timer thread."""
+    limit = budget.next_timeout()
     timed_out = threading.Event()
     if dialect == "sqlite":
-        deadline = time.monotonic() + STATEMENT_TIMEOUT_S
+        deadline = time.monotonic() + limit
 
         def over() -> int:
             if time.monotonic() > deadline:
@@ -321,15 +410,17 @@ def _execute(conn, stmt: str, dialect: str):
             timed_out.set()
             cancel(conn)
 
-        timer = threading.Timer(STATEMENT_TIMEOUT_S, fire)
+        timer = threading.Timer(limit, fire)
         timer.daemon = True
         timer.start()
     try:
         cur = conn.execute(stmt)
-        return cur, (cur.fetchall() if cur.description else [])
+        return cur, (_fetch_capped(cur) if cur.description else [])
+    except ResourceLimit:
+        raise
     except Exception:
         if timed_out.is_set():
-            raise StatementTimeout(f"statement timed out after {STATEMENT_TIMEOUT_S:g} s") from None
+            raise StatementTimeout(f"statement timed out after {limit:g} s") from None
         raise
     finally:
         if timer:
@@ -338,16 +429,16 @@ def _execute(conn, stmt: str, dialect: str):
             conn.set_progress_handler(None, 0)
 
 
-def _run(conn, sql: str, dialect: str) -> list[tuple]:
-    """Run each statement and return the rows of the last one. DuckDB JSON comes back as text,
-    so it is parsed here to match psycopg, which returns json and jsonb as Python objects."""
+def _run(conn, sql: str, dialect: str, budget: Budget) -> list[tuple]:
+    """Run each statement and return the rows of the last one. JSON values come back as JsonText
+    on both DuckDB and Postgres, so they compare as JSON and stay distinct from NULL and text."""
     rows: list[tuple] = []
     for stmt in split(sql, dialect):
-        cur, rows = _execute(conn, stmt, dialect)
+        cur, rows = _execute(conn, stmt, dialect, budget)
         if dialect == "duckdb" and cur.description:
             json_cols = {i for i, d in enumerate(cur.description) if str(d[1]) == "JSON"}
             if json_cols:
-                rows = [tuple(json.loads(v) if i in json_cols and isinstance(v, str) else v for i, v in enumerate(r)) for r in rows]
+                rows = [tuple(JsonText(v) if i in json_cols and isinstance(v, str) else v for i, v in enumerate(r)) for r in rows]
     return rows
 
 
@@ -360,18 +451,20 @@ def executors(source: str, target: str, setup: str = "") -> Iterator[tuple[Execu
     Raises EngineError if an engine cannot start, and SetupError if setup fails.
     """
     src_engine, tgt_engine = ENGINES[source], ENGINES[target]
+    budget = Budget.new()
     with src_engine.session() as s, tgt_engine.session() as t:
         if setup.strip():
             try:
-                _run(s, setup, source)
+                _run(s, setup, source, budget)
             except Exception as e:  # noqa: BLE001
                 raise SetupError(f"setup failed on {source}: {sanitize(e)}", source) from None
             try:
                 for stmt in sqlglot.transpile(setup, read=source, write=target):
-                    _execute(t, stmt, target)
+                    if stmt.strip():  # `;;` transpiles to an empty statement
+                        _execute(t, stmt, target, budget)
             except Exception as e:  # noqa: BLE001
                 raise SetupError(f"setup failed on {target} after transpile: {sanitize(e)}", target) from None
-        yield (lambda sql: _run(s, sql, source)), (lambda sql: _run(t, sql, target))
+        yield (lambda sql: _run(s, sql, source, budget)), (lambda sql: _run(t, sql, target, budget))
 
 
 def engine_versions(source: str, target: str) -> str:
@@ -386,7 +479,7 @@ def schema_from_setup(setup: str, dialect: str) -> dict:
     """Column types from CREATE TABLE statements, for sqlglot type annotation."""
     schema: dict[str, dict[str, str]] = {}
     for stmt in sqlglot.parse(setup, read=dialect) if setup.strip() else []:
-        if isinstance(stmt, sqlglot.exp.Create) and isinstance(stmt.this, sqlglot.exp.Schema):
+        if stmt is not None and isinstance(stmt, sqlglot.exp.Create) and isinstance(stmt.this, sqlglot.exp.Schema):
             schema[stmt.this.this.name] = {
                 c.name: (c.args["kind"].sql(dialect=dialect) if c.args.get("kind") else "TEXT")
                 for c in stmt.this.expressions
