@@ -195,6 +195,48 @@ def cmd_eval(args) -> int:
     return _emit({"headline": report["headline"], "totals": report["totals"], "report": str(out)})
 
 
+def _known_rule(rule_id: str):
+    from querymem_relate import memory
+
+    return memory.find_rule(rule_id)
+
+
+def cmd_counterexample(args) -> int:
+    from querymem_relate import memory
+
+    if _known_rule(args.rule) is None:
+        return _error("UNKNOWN_ID", f"No rule named {args.rule}.", "Use a rule id from `querymem check` output.")
+    try:
+        setup = Path(args.setup).read_text() if args.setup else ""
+    except OSError as e:
+        return _error("SETUP_NOT_FOUND", f"Cannot read --setup file {args.setup}: {e.strerror}.", "Pass a path to a SQL file.")
+    out = memory.add_counterexample(Path(args.store), args.rule, args.sql, setup)
+    out["next"] = f"Run `querymem audit {args.rule}` to re-check the rule against it."
+    return _emit(out)
+
+
+def cmd_audit(args) -> int:
+    from querymem_relate import memory
+
+    if _known_rule(args.rule) is None:
+        return _error("UNKNOWN_ID", f"No rule named {args.rule}.", "Use a rule id from `querymem check` output.")
+    try:
+        report = memory.audit(Path(args.store), args.rule)
+    except engines.EngineError as e:
+        return _error("ENGINE_START_FAILED", str(e), e.fix)
+    if report["status"] == "quarantined":
+        report["next"] = f"Run `querymem impact {args.rule}` to see every query that relied on it."
+    return _emit(report, 1 if report["status"] == "quarantined" else 0)
+
+
+def cmd_impact(args) -> int:
+    from querymem_relate import memory
+
+    if _known_rule(args.rule) is None:
+        return _error("UNKNOWN_ID", f"No rule named {args.rule}.", "Use a rule id from `querymem check` output.")
+    return _emit(memory.impact(Path(args.store), args.rule))
+
+
 def cmd_why(args) -> int:
     try:
         conn = graph.connect(Path(args.store), read_only=True)
@@ -228,6 +270,17 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--from", dest="source", default="sqlite", choices=sorted({p.source for p in PAIRS.values()}))
     e.add_argument("--to", dest="target", default="duckdb", choices=sorted({p.target for p in PAIRS.values()}))
     e.set_defaults(fn=cmd_eval)
+    ce = sub.add_parser("counterexample", help="Add a test that a rule must pass. Run `audit` next.")
+    ce.add_argument("rule")
+    ce.add_argument("sql")
+    ce.add_argument("--setup", help="File in the source dialect with the tables the test reads.")
+    ce.set_defaults(fn=cmd_counterexample)
+    au = sub.add_parser("audit", help="Re-run a rule's tests; quarantine it and re-check what used it if one fails.")
+    au.add_argument("rule")
+    au.set_defaults(fn=cmd_audit)
+    im = sub.add_parser("impact", help="Show every query whose conversion used a rule, before and after re-checks.")
+    im.add_argument("rule")
+    im.set_defaults(fn=cmd_impact)
     w = sub.add_parser("why", help="Show the tests and runs behind a rule, trap, or gate.")
     w.add_argument("id")
     w.set_defaults(fn=cmd_why)

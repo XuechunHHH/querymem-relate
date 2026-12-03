@@ -5,6 +5,15 @@
     (:Test {id, sql, setup, target_sql})-[:CHECKS]->(:Rule|:Trap|:Gate)
     (:Run {kind, verdict, source_result, target_result, engines, at})-[:OF]->(:Test)
     (:Rule)-[:WARNS]->(:Trap)
+
+Conversion memory (LLD-04):
+
+    (:Workload {id, path})-[:HAS]->(:Query {id, name, intent, sql, pair})
+    (:Conversion {id, pair, target_sql, verdict, bucket, at, status})-[:CONVERTS]->(:Query)
+    (:Conversion)-[:USED]->(:Rule), (:Conversion)-[:HIT]->(:Trap|:Gate)
+    (:Run {kind: 'conversion'})-[:VERIFIES]->(:Conversion)
+    (:Conversion)-[:REVISES]->(:Conversion)       a re-check after a quarantine
+    (:Test {origin: 'seed' | 'counterexample'})
 """
 
 from __future__ import annotations
@@ -31,7 +40,7 @@ def reset(path: Path = DEFAULT_STORE):
     if path.exists():
         path.unlink()
     conn = connect(path)
-    for label in (*LABELS, "Test", "Dialect"):
+    for label in (*LABELS, "Test", "Dialect", "Workload", "Query", "Conversion"):
         conn.execute(f"CREATE CONSTRAINT {label.lower()}_id IF NOT EXISTS FOR (n:{label}) REQUIRE n.id IS UNIQUE")
     return conn
 
@@ -54,11 +63,104 @@ def add_knowledge(conn, label: str, id: str, summary: str, status: str, source: 
     )
 
 
-def add_test(conn, knowledge_id: str, test_id: str, sql: str, setup: str, target_sql: str) -> None:
+def add_test(conn, knowledge_id: str, test_id: str, sql: str, setup: str, target_sql: str, origin: str = "seed") -> None:
     conn.execute(
-        "MATCH (k {id: $kid}) CREATE (:Test {id: $id, sql: $sql, setup: $setup, target_sql: $target_sql})-[:CHECKS]->(k)",
-        {"kid": knowledge_id, "id": test_id, "sql": sql, "setup": setup, "target_sql": target_sql},
+        "MATCH (k {id: $kid}) "
+        "CREATE (:Test {id: $id, sql: $sql, setup: $setup, target_sql: $target_sql, origin: $origin})-[:CHECKS]->(k)",
+        {"kid": knowledge_id, "id": test_id, "sql": sql, "setup": setup, "target_sql": target_sql, "origin": origin},
     )
+
+
+def tests_of(conn, knowledge_id: str, origin: str | None = None) -> list[dict]:
+    rows = conn.execute(
+        "MATCH (t:Test)-[:CHECKS]->({id: $kid}) WHERE $origin IS NULL OR t.origin = $origin "
+        "RETURN t.id AS id, t.sql AS sql, t.setup AS setup, t.origin AS origin ORDER BY id",
+        {"kid": knowledge_id, "origin": origin},
+    ).data()
+    return rows
+
+
+def set_status(conn, knowledge_id: str, status: str) -> None:
+    conn.execute("MATCH (k {id: $id}) WHERE k:Rule OR k:Trap OR k:Gate SET k.status = $s", {"id": knowledge_id, "s": status})
+
+
+# ---- conversion memory --------------------------------------------------------------------------
+
+
+def add_workload(conn, workload_id: str, path: str) -> None:
+    conn.execute("MERGE (w:Workload {id: $id}) SET w.path = $path", {"id": workload_id, "path": path})
+
+
+def add_query(conn, workload_id: str, query_id: str, name: str, intent: str, sql: str, pair: str) -> None:
+    conn.execute(
+        "MATCH (w:Workload {id: $wid}) MERGE (q:Query {id: $id}) "
+        "SET q.name = $name, q.intent = $intent, q.sql = $sql, q.pair = $pair MERGE (w)-[:HAS]->(q)",
+        {"wid": workload_id, "id": query_id, "name": name, "intent": intent, "sql": sql, "pair": pair},
+    )
+
+
+def drop_conversions(conn, workload_id: str, pair: str) -> None:
+    """eval replaces a workload's conversions for a pair. History across audits is kept by REVISES,
+    within one eval run."""
+    conn.execute(
+        "MATCH (:Workload {id: $wid})-[:HAS]->(q:Query {pair: $pair})<-[:CONVERTS]-(c:Conversion) "
+        "OPTIONAL MATCH (c)<-[:VERIFIES]-(r:Run) DETACH DELETE c, r",
+        {"wid": workload_id, "pair": pair},
+    )
+
+
+def add_conversion(
+    conn, conversion_id: str, query_id: str, pair: str, target_sql: str, verdict: str, bucket: str, at: str,
+    rules: list[str], hits: list[str], run: dict,
+) -> None:
+    conn.execute(
+        "MATCH (q:Query {id: $qid}) "
+        "CREATE (c:Conversion {id: $id, pair: $pair, target_sql: $sql, verdict: $verdict, bucket: $bucket, at: $at, status: 'current'})"
+        "-[:CONVERTS]->(q) "
+        "CREATE (:Run {kind: 'conversion', verdict: $rv, source_result: $src, target_result: $tgt, engines: $engines, at: $at})"
+        "-[:VERIFIES]->(c)",
+        {
+            "qid": query_id, "id": conversion_id, "pair": pair, "sql": target_sql, "verdict": verdict, "bucket": bucket,
+            "at": at, "rv": run["verdict"], "src": _json(run.get("source")), "tgt": _json(run.get("target")),
+            "engines": run.get("engines", ""),
+        },
+    )
+    for rid in rules:
+        conn.execute("MATCH (c:Conversion {id: $c}), (r:Rule {id: $r}) CREATE (c)-[:USED]->(r)", {"c": conversion_id, "r": rid})
+    for kid in hits:
+        conn.execute(
+            "MATCH (c:Conversion {id: $c}), (k {id: $k}) WHERE k:Trap OR k:Gate CREATE (c)-[:HIT]->(k)", {"c": conversion_id, "k": kid}
+        )
+
+
+def revise(conn, old_id: str, new_id: str) -> None:
+    conn.execute(
+        "MATCH (old:Conversion {id: $o}), (new:Conversion {id: $n}) SET old.status = 'superseded' CREATE (new)-[:REVISES]->(old)",
+        {"o": old_id, "n": new_id},
+    )
+
+
+def current_users(conn, rule_id: str) -> list[dict]:
+    """Current conversions that used a rule, with their query and workload."""
+    return conn.execute(
+        "MATCH (:Rule {id: $id})<-[:USED]-(c:Conversion {status: 'current'})-[:CONVERTS]->(q:Query)<-[:HAS]-(w:Workload) "
+        "RETURN c.id AS conversion, c.verdict AS verdict, c.bucket AS bucket, q.id AS query_id, q.name AS query, "
+        "q.sql AS sql, q.pair AS pair, w.id AS workload, w.path AS path ORDER BY query",
+        {"id": rule_id},
+    ).data()
+
+
+def impact(conn, rule_id: str) -> list[dict]:
+    """Every conversion that ever used the rule, and its newest re-check, however many REVISES deep."""
+    rows = conn.execute(
+        "MATCH (:Rule {id: $id})<-[:USED]-(c:Conversion)-[:CONVERTS]->(q:Query)<-[:HAS]-(w:Workload) "
+        "WHERE NOT (c)-[:REVISES]->() "
+        "OPTIONAL MATCH (latest:Conversion {status: 'current'})-[:REVISES*1..]->(c) "
+        "RETURN w.id AS workload, q.name AS query, q.intent AS intent, c.verdict AS before, c.bucket AS bucket_before, "
+        "latest.verdict AS after, latest.target_sql AS target_sql_after ORDER BY workload, query",
+        {"id": rule_id},
+    ).data()
+    return rows
 
 
 def add_run(conn, test_id: str, kind: str, verdict: str, source, target, engines: str, at: str) -> None:

@@ -581,3 +581,71 @@ def test_postgres_intervals_compare_like_duckdb():
         assert src(q) == tgt(q)
         # The session's interval style is untouched, so interval::text in checked SQL is unchanged.
         assert src("SELECT CAST(INTERVAL '2 days' AS TEXT)") == [("2 days",)]
+
+
+# ---- conversion memory and quarantine (LLD-04) ---------------------------------------------------
+
+
+@pytest.fixture
+def memory_store(store, tmp_path, capsys):
+    """A writable copy of the seeded store with the mini workload's conversions recorded."""
+    import shutil
+
+    path = tmp_path / "m.rl"
+    shutil.copy(store[0], path)
+    w = tmp_path / "mini"
+    shutil.copytree(Path(__file__).parent / "workload_mini", w)
+    run(capsys, "--store", str(path), "eval", str(w))
+    return path
+
+
+def test_eval_records_conversions(memory_store):
+    conn = graph.connect(memory_store, read_only=True)
+    try:
+        n = conn.execute("MATCH (c:Conversion {status: 'current'})-[:CONVERTS]->(:Query)<-[:HAS]-(:Workload {id: 'mini'}) RETURN count(c) AS n").data()
+        used = conn.execute("MATCH (c:Conversion)-[:USED]->(r:Rule) RETURN r.id AS r").data()
+    finally:
+        conn.close()
+    assert n[0]["n"] == 4
+    assert [u["r"] for u in used] == ["R-LIKE-ILIKE"]
+
+
+def test_audit_passing_rule_changes_nothing(memory_store, capsys):
+    code, out = run(capsys, "--store", str(memory_store), "audit", "R-CAST-TRUNC")
+    assert (code, out["status"], out["failures"], out["rechecked"]) == (0, "trusted", [], [])
+
+
+def test_counterexample_audit_impact(memory_store, capsys):
+    s = str(memory_store)
+    code, out = run(capsys, "--store", s, "counterexample", "R-LIKE-ILIKE", "SELECT 'É' LIKE 'é'")
+    assert code == 0 and out["test"] == "R-LIKE-ILIKE#counterexample0"
+    code, out = run(capsys, "--store", s, "impact", "R-LIKE-ILIKE")
+    assert out["status"] == "trusted"  # a counterexample alone does not change the status
+
+    code, out = run(capsys, "--store", s, "audit", "R-LIKE-ILIKE")
+    assert (code, out["status"]) == (1, "quarantined")
+    assert [f["test"] for f in out["failures"]] == ["R-LIKE-ILIKE#counterexample0"]
+    assert out["rechecked"] == [{"workload": "mini", "query": "names_a_ci", "before": "PASS", "after": "MISMATCH"}]
+
+    code, out = run(capsys, "--store", s, "impact", "R-LIKE-ILIKE")
+    assert (out["status"], out["conversions"], out["changed_after_recheck"]) == ("quarantined", 1, 1)
+    assert out["affected"][0]["query"] == "names_a_ci"
+
+    # A quarantined rule is no longer applied.
+    code, out = run(capsys, "--store", s, "check", "SELECT 'Abc' LIKE 'abc'")
+    assert out["rules"] == [] and out["verdict"] == "mismatch"
+
+
+def test_memory_commands_reject_unknown_rules(store, capsys):
+    for cmd in (["audit", "R-NOPE"], ["impact", "R-NOPE"], ["counterexample", "R-NOPE", "SELECT 1"]):
+        code, out = run(capsys, "--store", str(store[0]), *cmd)
+        assert (code, out["error"]["code"]) == (2, "UNKNOWN_ID")
+
+
+def test_committed_store_has_workload_conversions():
+    conn = graph.connect(graph.DEFAULT_STORE, read_only=True)
+    try:
+        rows = conn.execute("MATCH (c:Conversion {status: 'current'}) RETURN c.pair AS pair, count(c) AS n ORDER BY pair").data()
+    finally:
+        conn.close()
+    assert {r["pair"]: r["n"] for r in rows} == {"postgres->duckdb": 30, "sqlite->duckdb": 30}
