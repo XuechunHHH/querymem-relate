@@ -1012,3 +1012,36 @@ def test_chained_replacement_and_impact_of_a_proposed_rule(memory_store, capsys)
     assert ("mini", "names_a_ci") in chains and all(h[-1] == "PASS" for h in chains.values())
     code, out = run(capsys, "--store", s, "propose-rule", "R-FOLD2", "--replaces", "R-FOLD", "--match", "{x} LIKE {p}", "--rewrite", FOLD + " AND TRUE")
     assert (code, out["status"], len(out["rechecked"])) == (0, "trusted", len(chains))
+
+
+# ---- demo and MCP (LLD-06) -----------------------------------------------------------------------
+
+
+def test_demo_runs_the_arc_and_leaves_the_store_alone(capsys):
+    before = graph.DEFAULT_STORE.read_bytes()
+    code = cli.main(["demo"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "audit -> quarantined" in out and "PASS -> MISMATCH -> PASS" in out
+    assert graph.DEFAULT_STORE.read_bytes() == before
+
+
+def test_mcp_tools_return_the_cli_json():
+    pytest.importorskip("mcp")
+    import asyncio
+
+    from querymem_relate import mcp_server
+
+    server = mcp_server.build(str(graph.DEFAULT_STORE))
+
+    async def call(name, args):
+        r = await server.call_tool(name, args)
+        return json.loads(r.content[0].text)
+
+    tools = asyncio.run(server.list_tools())
+    assert sorted(t.name for t in tools) == ["check", "impact", "results", "why"]
+    via_mcp = asyncio.run(call("check", {"sql": "SELECT 7/2, CAST(3.9 AS INTEGER)"}))
+    code, via_cli = cli.call(["check", "SELECT 7/2, CAST(3.9 AS INTEGER)"])
+    assert via_mcp.pop("exit_code") == code and via_mcp == via_cli
+    assert asyncio.run(call("why", {"id": "R-LIKE-ILIKE"}))["status"] == "trusted"
+    assert set(asyncio.run(call("results", {}))) == {"sqlite->duckdb", "postgres->duckdb"}
