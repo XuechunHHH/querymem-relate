@@ -157,4 +157,4 @@ Trust comes only from `Run` nodes, never from the author:
 
 ## Where the data lives
 
-`data/querymem.rl`, committed to this repo. It holds the seeded knowledge for every pair and the Chinook conversions for both pairs. To rebuild it, run `uv run querymem seed`, then `uv run querymem eval workload/chinook` and `uv run querymem eval workload/chinook --from postgres`. If a local run changed it, `git checkout data/querymem.rl` restores it.
+`data/querymem.rl`, committed to this repo. It is built in CI on Linux (the manual `build-artifacts` job), together with the eval reports, `docs/graph.json`, and `assets/demo.svg`, so every published number comes from one run. It holds the seeded knowledge for every pair and the Chinook conversions for both pairs. To rebuild it, run `uv run querymem seed`, then `uv run querymem eval workload/chinook` and `uv run querymem eval workload/chinook --from postgres`. If a local run changed it, `git checkout data/querymem.rl` restores it.
