@@ -48,15 +48,15 @@ uv run querymem check "SELECT customer, qty / boxes, CAST(price AS INTEGER) FROM
 - `verdict`: one of `safe`, `rewrite`, `warn`, `mismatch`, `block`, or `unverified` (the query failed on the source engine).
 - `target_sql`: the DuckDB SQL. `plain_sqlglot_sql` is the plain transpile, for comparison.
 - `rules`, `traps`, `gates`: every item that applied, with its run counts.
-- `verification`: the rows both engines returned. `ordered` is true when the query has a top-level ORDER BY. `order_checked` is true when the sort columns are in the result, so their order was compared too. Tied rows may come back in any order.
+- `verification`: the raw comparison (`verdict` is `PASS`, `MISMATCH`, `SOURCE_ERROR`, or `TARGET_ERROR`) and the rows both engines returned. On `unverified` it has `error` and `note` instead of rows. `ordered` is true when the query has a top-level ORDER BY. `order_checked` is true when the sort columns are in the result, so their order was compared too. Tied rows may come back in any order.
+- `next`: the follow-up command.
 
-It exits with 1 on `block`, `mismatch`, or `unverified`, and with 2 on bad input or an engine that cannot run. Errors are JSON too: `{"error": {"code", "message", "fix"}}`.
+It exits with 1 on `block`, `mismatch`, or `unverified`, and with 2 on bad input or an engine that cannot run. Errors after argument parsing are JSON too: `{"error": {"code", "message", "fix"}}`. Every statement on every engine has a 10 second deadline that the SQL cannot turn off.
 
 In the example, typed conversion fixes the integer division and `R-CAST-TRUNC` fixes the cast, but the `T-ILIKE-UNICODE` trap fires. DuckDB returns an extra `ÉLODIE` row that SQLite does not.
 
 ```bash
 uv run querymem why R-LIKE-ILIKE   # every test and run behind one rule
-uv run querymem seed               # re-verify all knowledge and rebuild data/querymem.rl (needs every extra)
 uv run pytest
 ```
 
@@ -67,22 +67,32 @@ uv sync --extra postgres
 uv run querymem check "SELECT name, round(price) FROM products ORDER BY name" --from postgres --setup examples/products.pg.sql
 ```
 
-`PG-R-ROUND-FLOAT` rewrites `round()` to `round_even()`, because Postgres rounds float ties half to even on common platforms. The verdict is still `mismatch`: `PG-T-COLLATION` explains why. Postgres sorts `_sample, apple, Banana, cherry` (en_US), and DuckDB sorts `Banana, _sample, apple, cherry` (bytes).
+`PG-R-ROUND-FLOAT` rewrites `round()` on the float `price` column to `round_even()`, because Postgres rounds float ties half to even on common platforms. It leaves `round()` on numeric values alone, since numeric already rounds like DuckDB. The verdict is still `mismatch`: `PG-T-COLLATION` explains why. Postgres sorts `_sample, apple, Banana, cherry` (en_US), and DuckDB sorts `Banana, _sample, apple, cherry` (bytes).
 
 No Docker. The extra installs [pgserver](https://github.com/orm011/pgserver), which ships PostgreSQL 16.2 binaries.
 
-- **Where it runs.** The first Postgres check in a process starts a private server in a temp directory. On macOS and Linux it listens on a Unix socket only, with no TCP port. On Windows pgserver uses a local 127.0.0.1 port. The server and its directory are deleted at exit, including on SIGTERM.
+- **Where it runs.** The first Postgres check in a process starts a private server in a temp directory. On macOS and Linux it listens on a Unix socket in a 0700 directory, with no TCP port. The server and its directory are deleted at exit, including on SIGTERM, SIGHUP, and Ctrl-C. SIGKILL cannot be caught and leaves them behind.
 - **Locale.** Checks run in a database created with the `en_US.UTF-8` locale, so the machine needs that locale. If it is missing, `check` returns `ENGINE_START_FAILED` with the fix.
-- **Privileges.** Checked SQL is untrusted, so it runs as a non-superuser role with a 10 second statement timeout, in a fresh schema that is dropped afterwards. A superuser could run shell commands with `COPY ... TO PROGRAM`. SQLite cannot `ATTACH` files, and DuckDB has external access turned off.
-- **PG_DSN.** Set `PG_DSN` to use another Postgres. Point it only at a disposable database with a non-superuser role: checked SQL runs with that role's privileges. A superuser DSN is refused.
+- **Privileges.** Checked SQL is untrusted. On Postgres it runs as a non-superuser role with no CREATE on the database, in a schema that the server's admin creates for the check and drops afterwards. A superuser could run shell commands with `COPY ... TO PROGRAM`. SQLite cannot `ATTACH` files. DuckDB has external access off, a 2 GB memory limit, and 4 threads.
+- **PG_DSN.** Set `PG_DSN` to use another Postgres instead, for example a newer version. Point it only at a disposable database: checked SQL runs with that role's privileges. The role needs CONNECT and CREATE on the database. A role that is a superuser, has CREATEROLE or BYPASSRLS, or belongs to `pg_execute_server_program`, `pg_read_server_files`, or `pg_write_server_files` is refused.
+- **Windows.** pgserver listens on 127.0.0.1 with trust auth there, so any local process can connect while a check runs. Prefer macOS or Linux, or `PG_DSN`.
+- **Root.** pgserver changes the host when run as root (it adds a system user and opens directory permissions), so querymem refuses to start it as root. Use a normal user, or `PG_DSN`.
 
-Without the extra, `check --from postgres` returns `ENGINE_UNAVAILABLE` with the install command, and `seed` refuses to rebuild the store, since that would drop the Postgres knowledge. Pass `--allow-partial` to seed anyway.
+Without the extra, `check --from postgres` returns `ENGINE_UNAVAILABLE` with the install command.
+
+To re-verify all knowledge and rebuild the store, install every extra first:
+
+```bash
+uv sync --extra postgres
+uv run querymem seed
+```
+
+`seed` writes to a temp file and replaces `data/querymem.rl` only when every pair seeded. If an engine is missing or fails to start, it returns `SEED_INCOMPLETE` and leaves the store as it was. Pass `--allow-partial` to seed only the pairs that work.
 
 Known limits of pgserver:
 
-- Its last release was June 2024, so Postgres is frozen at 16.2 and misses later 16.x security fixes. That is acceptable for a disposable local checker. Use `PG_DSN` for anything shared.
+- Its last release was June 2024, so Postgres is frozen at 16.2 and misses later 16.x security fixes. That is acceptable for a disposable local checker. Use `PG_DSN` for a newer Postgres, still on a disposable database.
 - Wheels exist for Python 3.12 and earlier on macOS, Linux x86_64, and Windows. There is no Linux aarch64 wheel.
-- When run as root, it creates a `pgserver` system user.
 
 ## Where the data lives
 

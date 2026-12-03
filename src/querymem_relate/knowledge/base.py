@@ -44,6 +44,9 @@ class Rule:
     rewrite: Callable[[exp.Expression], exp.Expression]
     tests: list[Test]
     warns: list[str] = field(default_factory=list)  # trap ids that still apply after the rewrite
+    # Tests the rule must not fire on, because the input is already correct. Seed rejects a rule
+    # that fires on any of them or whose untouched conversion fails there.
+    ignores: list[Test] = field(default_factory=list)
 
 
 @dataclass

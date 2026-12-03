@@ -5,12 +5,13 @@ when both engines return the same rows. Engines never return byte-identical valu
 normalize_value folds representation differences away and only semantic differences count:
 
 - Numbers: bool, int, Decimal, and float become one canonical Decimal (True == 1 == 1.0 == 1.000).
-  A value that came from a float is approximate: it equals the other side when both agree to 15
-  significant digits, so Postgres numeric avg() matches DuckDB's double. Two exact values (int,
-  Decimal) must be equal, so DECIMAL(18,3) rounding is still caught.
-- NaN and infinities become strings, since NaN != NaN and JSON cannot carry them.
-- JSON objects and arrays become canonical text (sorted keys), whether the driver returned a dict
-  or a string.
+  A value that came from a float is approximate. Against a fractional exact value it matches at 15
+  significant digits, so Postgres numeric avg() matches DuckDB's double. Against an integer it must
+  be exactly equal, so a bigint that turns into a lossy double above 2^53 is caught. Two exact
+  values must be equal, so DECIMAL(18,3) rounding is still caught.
+- NaN and infinities become tagged values, since NaN != NaN. Text 'NaN' stays text.
+- JSON objects and arrays become canonical text: sorted keys, and numbers in canonical form, so
+  {"a": 2} matches {"a": 2.0}.
 - Dates become ISO strings, with a midnight time trimmed. Bytes become UTF-8 text when valid.
 """
 
@@ -50,26 +51,53 @@ def _round(d: decimal.Decimal) -> decimal.Decimal:
         return _canon(+d)
 
 
+@dataclass(frozen=True)
+class NonFinite:
+    """NaN or an infinity, from any numeric type."""
+
+    name: str  # "NaN", "Infinity", or "-Infinity"
+
+
+def _nonfinite(v: float | decimal.Decimal) -> NonFinite | None:
+    if isinstance(v, float):
+        if math.isnan(v):
+            return NonFinite("NaN")
+        if math.isinf(v):
+            return NonFinite("Infinity" if v > 0 else "-Infinity")
+    elif not v.is_finite():
+        return NonFinite("NaN" if v.is_nan() else ("Infinity" if v > 0 else "-Infinity"))
+    return None
+
+
+def _json_canon(v: Any) -> Any:
+    """Numbers inside JSON in one form, so 2 and 2.0 and 1e20 and 100000000000000000000 match."""
+    if isinstance(v, dict):
+        return {k: _json_canon(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_json_canon(x) for x in v]
+    if isinstance(v, bool) or v is None or isinstance(v, str):
+        return v
+    if isinstance(v, (int, float, decimal.Decimal)):
+        nf = _nonfinite(v) if not isinstance(v, int) else None
+        if nf:
+            return nf.name
+        d = decimal.Decimal(repr(v)) if isinstance(v, float) else decimal.Decimal(v)
+        return {"$num": str(_round(d))}
+    return str(v)
+
+
 def normalize_value(v: Any) -> Any:
     if v is None:
         return None
     if isinstance(v, bool):
         return decimal.Decimal(int(v))
     if isinstance(v, float):
-        if math.isnan(v):
-            return "NaN"
-        if math.isinf(v):
-            return "Infinity" if v > 0 else "-Infinity"
-        return Approx(_canon(decimal.Decimal(repr(v))))
+        return _nonfinite(v) or Approx(_canon(decimal.Decimal(repr(v))))
     if isinstance(v, (int, decimal.Decimal)):
         d = decimal.Decimal(v)
-        if d.is_nan():
-            return "NaN"
-        if d.is_infinite():
-            return "Infinity" if d > 0 else "-Infinity"
-        return _canon(d)
+        return _nonfinite(d) or _canon(d)
     if isinstance(v, (dict, list)):
-        return json.dumps(v, sort_keys=True, separators=(",", ":"), default=str)
+        return json.dumps(_json_canon(v), sort_keys=True, separators=(",", ":"))
     if isinstance(v, datetime.datetime):
         s = v.isoformat(sep=" ")
         return s[:-9] if s.endswith(" 00:00:00") else s
@@ -88,14 +116,17 @@ def cells_equal(a: Any, b: Any) -> bool:
         num = (decimal.Decimal, Approx)
         if not (isinstance(a, num) and isinstance(b, num)):
             return False
-        da = a.value if isinstance(a, Approx) else a
-        db = b.value if isinstance(b, Approx) else b
-        return _round(da) == _round(db)
+        if isinstance(a, Approx) and isinstance(b, Approx):
+            return _round(a.value) == _round(b.value)
+        exact, approx = (b, a.value) if isinstance(a, Approx) else (a, b.value)
+        if exact == exact.to_integral_value():
+            return approx == exact  # an integer must survive exactly
+        return _round(approx) == _round(exact)
     return a == b
 
 
-def _sort_key(cell: Any) -> tuple:
-    """Rows are sorted before pairing, so equal cells must sort the same even when one is Approx."""
+def _coarse(cell: Any) -> tuple:
+    """A grouping key that equal cells always share, even when one side is Approx."""
     if isinstance(cell, Approx):
         return ("n", str(_round(cell.value)))
     if isinstance(cell, decimal.Decimal):
@@ -103,8 +134,32 @@ def _sort_key(cell: Any) -> tuple:
     return (type(cell).__name__, repr(cell))
 
 
+def _row_equal(x: tuple, y: tuple) -> bool:
+    return len(x) == len(y) and all(cells_equal(p, q) for p, q in zip(x, y, strict=True))
+
+
 def _rows_equal(a: list[tuple], b: list[tuple]) -> bool:
-    return all(len(x) == len(y) and all(cells_equal(p, q) for p, q in zip(x, y, strict=True)) for x, y in zip(a, b, strict=True))
+    return len(a) == len(b) and all(_row_equal(x, y) for x, y in zip(a, b, strict=True))
+
+
+def _multiset_equal(a: list[tuple], b: list[tuple]) -> bool:
+    """Group rows by their coarse key, then match each source row to an unused equal target row in
+    its group. Distinct exact values can share a coarse key (two 16-digit ids), so the match inside
+    a group compares exactly instead of by position."""
+    groups: dict[tuple, list[tuple]] = {}
+    for row in b:
+        groups.setdefault(tuple(_coarse(c) for c in row), []).append(row)
+    for row in a:
+        bucket = groups.get(tuple(_coarse(c) for c in row))
+        if not bucket:
+            return False
+        for i, cand in enumerate(bucket):
+            if _row_equal(row, cand):
+                bucket.pop(i)
+                break
+        else:
+            return False
+    return True
 
 
 def rows_match(source_rows: list[tuple], target_rows: list[tuple], *, order_keys: list[int] | None = None) -> bool:
@@ -118,8 +173,7 @@ def rows_match(source_rows: list[tuple], target_rows: list[tuple], *, order_keys
         return False
     norm_s = [tuple(normalize_value(c) for c in row) for row in source_rows]
     norm_t = [tuple(normalize_value(c) for c in row) for row in target_rows]
-    key = lambda row: tuple(_sort_key(c) for c in row)  # noqa: E731
-    if not _rows_equal(sorted(norm_s, key=key), sorted(norm_t, key=key)):
+    if not _multiset_equal(norm_s, norm_t):
         return False
     if order_keys:
         pick = lambda rows: [tuple(r[i] for i in order_keys) for r in rows]  # noqa: E731
@@ -159,10 +213,8 @@ def differential_check(
 
 def jsonable(v: Any) -> Any:
     """Make engine values safe for strict JSON: NaN and infinities become strings."""
-    if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
-        return normalize_value(v)
-    if isinstance(v, decimal.Decimal) and not v.is_finite():
-        return normalize_value(v)
+    if isinstance(v, (float, decimal.Decimal)) and (nf := _nonfinite(v)):
+        return nf.name
     if isinstance(v, (list, tuple)):
         return [jsonable(x) for x in v]
     if isinstance(v, dict):

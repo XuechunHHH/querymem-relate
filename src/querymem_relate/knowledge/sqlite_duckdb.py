@@ -4,7 +4,17 @@ from __future__ import annotations
 
 from sqlglot import exp
 
-from querymem_relate.knowledge.base import FRACTIONAL_TYPES, INT_TYPES, Gate, Pair, Rule, Test, Trap, is_func, is_type
+from querymem_relate.knowledge.base import (
+    FRACTIONAL_TYPES,
+    INT_TYPES,
+    Gate,
+    Pair,
+    Rule,
+    Test,
+    Trap,
+    is_func,
+    is_type,
+)
 
 RULES = [
     Rule(

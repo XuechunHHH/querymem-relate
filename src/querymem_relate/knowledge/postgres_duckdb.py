@@ -4,45 +4,47 @@ from __future__ import annotations
 
 from sqlglot import exp
 
-from querymem_relate.knowledge.base import Gate, Pair, Rule, Test, Trap, is_func, is_type
+from querymem_relate.knowledge.base import (
+    Gate,
+    Pair,
+    Rule,
+    Test,
+    Trap,
+    is_func,
+    is_type,
+)
 
 FLOAT_TYPES = {exp.DataType.Type.DOUBLE, exp.DataType.Type.FLOAT}
 TEXT_TYPES = {exp.DataType.Type.TEXT, exp.DataType.Type.VARCHAR}
 SERIAL_TYPES = {exp.DataType.Type.SERIAL, exp.DataType.Type.BIGSERIAL, exp.DataType.Type.SMALLSERIAL}
 
 
-def _distinct_string_keys(args: list[exp.Expression]) -> bool:
-    """json_object matches jsonb_build_object only when every key is a distinct string literal.
-    jsonb drops duplicate keys (the last wins) and accepts non-text keys. json_object does neither."""
-    keys = args[0::2]
-    return (
-        len(args) % 2 == 0
-        and all(isinstance(k, exp.Literal) and k.is_string for k in keys)
-        and len({k.this for k in keys}) == len(keys)
-    )
+def _postgres_float(node: exp.Expression) -> bool:
+    """True only when Postgres itself types the value as float8 or float4: an explicit cast, or a
+    column declared that way. sqlglot types decimal literals and avg() as DOUBLE, but Postgres
+    types them as numeric, and numeric round() already rounds half away from zero like DuckDB."""
+    while isinstance(node, (exp.Neg, exp.Paren)):  # -x::float8 parses as Neg(Cast)
+        node = node.this
+    if isinstance(node, exp.Cast):
+        return node.to.this in FLOAT_TYPES
+    return isinstance(node, exp.Column) and is_type(node, FLOAT_TYPES)
 
 
 RULES = [
     Rule(
         "PG-R-ROUND-FLOAT",
         "Postgres round(double) breaks ties the platform's way, which is half to even on common "
-        "platforms. DuckDB round() rounds half away from zero. Use round_even(x, 0).",
-        lambda n: isinstance(n, exp.Round) and n.args.get("decimals") is None and is_type(n.this, FLOAT_TYPES),
+        "platforms. DuckDB round() rounds half away from zero. Use round_even(x, 0) for float8 and float4 values.",
+        lambda n: isinstance(n, exp.Round) and n.args.get("decimals") is None and _postgres_float(n.this),
         lambda n: exp.Anonymous(this="round_even", expressions=[n.this.copy(), exp.Literal.number(0)]),
         [
-            Test("SELECT round(2.5::float8), round(-0.5::float8), round(3.5::float8)"),
+            Test("SELECT round(2.5::float8), round(-0.5::float8), round(3.5::real)"),
             Test("SELECT round(x) FROM t", "CREATE TABLE t(x DOUBLE PRECISION); INSERT INTO t VALUES (0.5),(1.5),(2.5),(-2.5),(NULL),('NaN');"),
         ],
-    ),
-    Rule(
-        "PG-R-JSONB-BUILD",
-        "DuckDB has no jsonb_build_object() or json_build_object(). Use json_object() when every key is a distinct string literal.",
-        lambda n: is_func(n, "JSONB_BUILD_OBJECT", "JSON_BUILD_OBJECT") and _distinct_string_keys(n.expressions),
-        lambda n: exp.Anonymous(this="json_object", expressions=[e.copy() for e in n.expressions]),
-        [
-            Test("SELECT jsonb_build_object('a', 1, 'b', 'x')->>'b', json_build_object('n', 2)->>'n'"),
-            # The whole object, with keys out of order: jsonb sorts them, json_object keeps them.
-            Test("SELECT jsonb_build_object('b', 1, 'a', NULL)"),
+        ignores=[
+            # numeric, not float: both engines already round half away from zero
+            Test("SELECT round(2.5), round(-2.5)"),
+            Test("SELECT round(avg(x)), round(sum(x) / 2.0) FROM t", "CREATE TABLE t(x INT); INSERT INTO t VALUES (2),(3);"),
         ],
     ),
 ]
@@ -93,6 +95,16 @@ TRAPS = [
 ]
 
 GATES = [
+    Gate(
+        "PG-G-JSONB-BUILD",
+        "DuckDB has no jsonb_build_object() or json_build_object(). Its json_object() is not a drop-in "
+        "replacement: jsonb sorts keys, drops duplicate keys, compares objects by value, and formats "
+        "timestamps with a T.",
+        "Use json_object() only where the result is read with ->> or compared as text you control, "
+        "and check duplicate keys and timestamp values.",
+        lambda n: is_func(n, "JSONB_BUILD_OBJECT", "JSON_BUILD_OBJECT"),
+        [Test("SELECT jsonb_build_object('a', 1, 'b', 'x')->>'b'")],
+    ),
     Gate(
         "PG-G-SERIAL",
         "sqlglot passes SERIAL, BIGSERIAL, and SMALLSERIAL through, and DuckDB has none of them.",

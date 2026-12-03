@@ -16,16 +16,24 @@ import sqlglot
 
 from querymem_relate import engines, graph
 from querymem_relate.convert import convert
-from querymem_relate.differential import PASS, SOURCE_ERROR, differential_check, jsonable
-from querymem_relate.knowledge import PAIRS, pair as find_pair
-from querymem_relate.seed import seed, unavailable_pairs
+from querymem_relate.differential import (
+    PASS,
+    SOURCE_ERROR,
+    TARGET_ERROR,
+    DiffResult,
+    differential_check,
+    jsonable,
+)
+from querymem_relate.knowledge import PAIRS
+from querymem_relate.knowledge import pair as find_pair
+from querymem_relate.seed import SeedIncomplete, seed, unavailable_pairs
 
 MAX_ROWS = 20  # rows of each result shown in output, to keep it small for agent context
-MISSING_RELATION = re.compile(r"no such table|does not exist|Table with name", re.IGNORECASE)
+MISSING_RELATION = re.compile(r'relation "[^"]+" does not exist|no such table|Table with name \S+ does not exist', re.IGNORECASE)
 
 
 def _emit(obj: dict, code: int = 0) -> int:
-    print(json.dumps(jsonable(obj), indent=2, default=str, allow_nan=False))
+    print(json.dumps(jsonable(obj), indent=2, default=str, allow_nan=False, ensure_ascii=False))
     return code
 
 
@@ -36,16 +44,30 @@ def _error(code: str, message: str, fix: str) -> int:
 def cmd_seed(args) -> int:
     missing = unavailable_pairs()
     if missing and not args.allow_partial:
+        engines_missing = sorted({e for name in missing for e in name.split("->") if not engines.available(e)})
         return _error(
             "SEED_INCOMPLETE",
-            f"Not every engine is installed ({', '.join(missing)}), so seeding would drop that knowledge from the store.",
+            f"The {', '.join(engines_missing)} engine is not installed, so seeding would drop the "
+            f"{', '.join(missing)} knowledge from the store.",
             f"{next(iter(missing.values()))} Or pass --allow-partial to seed only the installed pairs.",
         )
-    return _emit(seed(Path(args.store)))
+    try:
+        return _emit(seed(Path(args.store), allow_partial=args.allow_partial))
+    except SeedIncomplete as e:
+        skipped = {n: p for n, p in e.report["pairs"].items() if "skipped" in p}
+        name, info = next(iter(skipped.items()))
+        return _error(
+            "SEED_INCOMPLETE",
+            f"{name} could not be seeded ({info['skipped']}). The store was not changed.",
+            f"{info['fix']} Or pass --allow-partial to seed only the pairs that work.",
+        )
 
 
 def cmd_check(args) -> int:
-    setup = Path(args.setup).read_text() if args.setup else ""
+    try:
+        setup = Path(args.setup).read_text() if args.setup else ""
+    except OSError as e:
+        return _error("SETUP_NOT_FOUND", f"Cannot read --setup file {args.setup}: {e.strerror}.", "Pass a path to a SQL file, for example examples/orders.sql.")
     pair = find_pair(args.source, args.target)
     if pair is None:
         return _error("UNKNOWN_PAIR", f"No knowledge for {args.source} -> {args.target}.", f"Use one of: {', '.join(PAIRS)}.")
@@ -85,7 +107,17 @@ def cmd_check(args) -> int:
     except engines.EngineError as e:
         return _error("ENGINE_START_FAILED", str(e), e.fix)
     except engines.SetupError as e:
-        return _error("SETUP_ERROR", str(e), "Fix the --setup file so it runs on the source engine.")
+        if not (e.side == pair.target and gates):
+            fix = (
+                "Fix the --setup file so it runs on the source engine."
+                if e.side == pair.source
+                else f"The setup ran on {pair.source} but not on {pair.target}: it uses a construct with no {pair.target} equivalent."
+            )
+            return _error("SETUP_ERROR", str(e), fix)
+        # A gate in the setup DDL is why the target rejected it. Report the block, not a setup bug.
+        diff = DiffResult(TARGET_ERROR, target=str(e))
+    except Exception as e:  # noqa: BLE001 - keep the JSON contract for anything an engine raises
+        return _error("ENGINE_ERROR", engines.sanitize(e), "Report this with the query and setup that caused it.")
 
     verification = {
         "verdict": diff.verdict,

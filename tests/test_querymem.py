@@ -5,7 +5,8 @@ from pathlib import Path
 import pytest
 from sqlglot import exp
 
-from querymem_relate import cli, engines, graph, seed as seed_mod
+from querymem_relate import cli, engines, graph
+from querymem_relate import seed as seed_mod
 from querymem_relate.differential import normalize_value, rows_match
 from querymem_relate.knowledge import PAIRS, Pair, Rule, Test
 
@@ -50,6 +51,37 @@ def test_nan_and_json_compare_by_value():
     assert rows_match([(float("nan"),)], [(float("nan"),)])
     assert rows_match([(decimal.Decimal("NaN"),)], [(float("nan"),)])
     assert rows_match([({"b": 1, "a": 2},)], [({"a": 2, "b": 1},)])
+
+
+def test_exact_values_match_regardless_of_order():
+    assert rows_match([(1234567890123456,), (1234567890123457,)], [(1234567890123457,), (1234567890123456,)])
+    # An integer that turns into a lossy double is a real change.
+    assert not rows_match([(9007199254740993,)], [(9007199254740992.0,)])
+    assert rows_match([(2,)], [(2.0,)])
+
+
+def test_json_numbers_and_nan_text():
+    assert rows_match([({"a": 2},)], [({"a": 2.0},)])
+    assert rows_match([({"a": 10**20},)], [({"a": 1e20},)])
+    assert not rows_match([("NaN",)], [(float("nan"),)])
+
+
+def test_timeouts_for_embedded_engines(monkeypatch):
+    monkeypatch.setattr(engines, "STATEMENT_TIMEOUT_S", 0.5)
+    with engines.executors("sqlite", "duckdb") as (src, tgt):
+        with pytest.raises(engines.StatementTimeout):
+            src("WITH RECURSIVE r(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM r) SELECT count(*) FROM r")
+        with pytest.raises(engines.StatementTimeout):
+            tgt("SELECT sum(a.range * b.range) FROM range(300000) a, range(300000) b")
+        assert src("SELECT 1") == [(1,)]  # the connection still works after a timeout
+
+
+def test_sanitize_hides_local_paths():
+    import tempfile
+
+    msg = f'Cannot access directory "{Path.home()}/.duckdb/x" in {tempfile.gettempdir()}/y'
+    out = engines.sanitize(msg)
+    assert str(Path.home()) not in out and tempfile.gettempdir() not in out
 
 
 def test_order_checks_keys_not_ties():
@@ -139,6 +171,11 @@ def test_source_error_is_unverified(store, capsys):
     assert "--setup" in out["verification"]["note"]
 
 
+def test_missing_setup_file_is_a_json_error(store, capsys):
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT 1", "--setup", "nope.sql")
+    assert (code, out["error"]["code"]) == (2, "SETUP_NOT_FOUND")
+
+
 def test_bad_setup_is_a_json_error(store, capsys, tmp_path):
     (tmp_path / "bad.sql").write_text("CREATE TABLE t(a INT); INSERT INTO nope VALUES (1);")
     code, out = run(capsys, "--store", str(store[0]), "check", "SELECT 1", "--setup", str(tmp_path / "bad.sql"))
@@ -218,9 +255,15 @@ def test_postgres_no_false_positives(store, capsys, tmp_path):
     (tmp_path / "a.sql").write_text("CREATE TABLE t(g INT, x INT); INSERT INTO t VALUES (1,1),(1,2),(1,2),(2,0);")
     code, out = run(capsys, "--store", s, "check", "SELECT g, avg(x) FROM t GROUP BY g", "--from", "postgres", "--setup", str(tmp_path / "a.sql"))
     assert (code, out["verdict"]) == (0, "safe")
-    # The whole JSON object, with keys that jsonb reorders.
-    code, out = run(capsys, "--store", s, "check", "SELECT jsonb_build_object('b', 1, 'a', 2)", "--from", "postgres")
-    assert (code, out["verdict"]) == (0, "rewrite")
+    # numeric round() already rounds half away from zero, like DuckDB: no rewrite.
+    code, out = run(capsys, "--store", s, "check", "SELECT round(2.5), round(-2.5)", "--from", "postgres")
+    assert (code, out["verdict"], out["rules"]) == (0, "safe", [])
+    (tmp_path / "i.sql").write_text("CREATE TABLE t(x INT); INSERT INTO t VALUES (2),(3);")
+    code, out = run(capsys, "--store", s, "check", "SELECT round(avg(x)) FROM t", "--from", "postgres", "--setup", str(tmp_path / "i.sql"))
+    assert (code, out["verdict"], out["rules"]) == (0, "safe", [])
+    # An unknown function is not a missing table.
+    code, out = run(capsys, "--store", s, "check", "SELECT no_such_fn(1)", "--from", "postgres")
+    assert out["verdict"] == "unverified" and "--setup" not in out["verification"]["note"]
 
 
 @needs_pg
@@ -231,9 +274,41 @@ def test_postgres_nan_output_is_strict_json(store, capsys, tmp_path):
 
 
 @needs_pg
-def test_postgres_duplicate_jsonb_keys_are_not_rewritten(store, capsys):
-    _code, out = run(capsys, "--store", str(store[0]), "check", "SELECT jsonb_build_object('a', 1, 'a', 2)->>'a'", "--from", "postgres")
-    assert out["rules"] == []
+def test_postgres_jsonb_build_is_a_gate(store, capsys):
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT jsonb_build_object('a', 1, 'a', 2)->>'a'", "--from", "postgres")
+    assert (code, out["verdict"], [g["id"] for g in out["gates"]]) == (1, "block", ["PG-G-JSONB-BUILD"])
+
+
+@needs_pg
+def test_postgres_gate_in_setup_blocks(store, capsys, tmp_path):
+    (tmp_path / "s.sql").write_text("CREATE TABLE s(id SERIAL, n TEXT); INSERT INTO s(n) VALUES ('x');")
+    code, out = run(capsys, "--store", str(store[0]), "check", "SELECT id, n FROM s", "--from", "postgres", "--setup", str(tmp_path / "s.sql"))
+    assert (code, out["verdict"], [g["id"] for g in out["gates"]]) == (1, "block", ["PG-G-SERIAL"])
+
+
+@needs_pg
+def test_postgres_open_or_aborted_transaction(store, capsys):
+    code, out = run(capsys, "--store", str(store[0]), "check", "BEGIN; SELECT 1/0", "--from", "postgres")
+    assert (code, out["verdict"]) == (1, "unverified")
+    code, out = run(capsys, "--store", str(store[0]), "check", "BEGIN; CREATE TABLE leak(a int); SELECT 1", "--from", "postgres")
+    assert out["verdict"] == "safe"
+    with engines.executors("postgres", "duckdb") as (src, _tgt):
+        assert src("SELECT count(*) FROM pg_namespace WHERE nspname LIKE 'qm\\_%' AND nspname <> current_schema()") == [(0,)]
+
+
+@needs_pg
+def test_postgres_cannot_create_schemas():
+    with engines.executors("postgres", "duckdb") as (src, _tgt):
+        with pytest.raises(Exception, match="permission denied"):
+            src("CREATE SCHEMA leftover")
+
+
+@needs_pg
+def test_postgres_timeout_cannot_be_turned_off(monkeypatch):
+    monkeypatch.setattr(engines, "STATEMENT_TIMEOUT_S", 1.0)
+    with engines.executors("postgres", "duckdb") as (src, _tgt):
+        with pytest.raises(engines.StatementTimeout):
+            src("SET statement_timeout = 0; SELECT pg_sleep(5)")
 
 
 @needs_pg
@@ -265,10 +340,38 @@ def test_postgres_schema_dropped_after_check():
 
 
 @needs_pg
-def test_postgres_superuser_dsn_refused(monkeypatch):
+def test_postgres_dangerous_dsn_roles_refused(monkeypatch):
+    import psycopg
+    from psycopg.conninfo import make_conninfo
+
     with engines.executors("postgres", "duckdb"):
         admin_uri = engines._pg_server.get_uri()  # pgserver's own superuser
-    monkeypatch.setenv("PG_DSN", admin_uri)
+    with psycopg.connect(admin_uri, autocommit=True) as admin:
+        admin.execute("DROP ROLE IF EXISTS qm_ops; CREATE ROLE qm_ops LOGIN NOSUPERUSER; GRANT pg_execute_server_program TO qm_ops")
+    monkeypatch.setattr(engines, "_pg_admin_dsn", None)
+    for dsn, held in ((admin_uri, "superuser"), (make_conninfo(admin_uri, user="qm_ops"), "pg_execute_server_program")):
+        monkeypatch.setenv("PG_DSN", dsn)
+        monkeypatch.setattr(engines, "_pg_dsn_cache", None)
+        with pytest.raises(engines.EngineError, match=held):
+            engines._pg_dsn()
+
+
+@needs_pg
+def test_pgserver_refuses_root(monkeypatch):
+    monkeypatch.delenv("PG_DSN", raising=False)
     monkeypatch.setattr(engines, "_pg_dsn_cache", None)
-    with pytest.raises(engines.EngineError, match="superuser"):
+    monkeypatch.setattr(engines.os, "geteuid", lambda: 0, raising=False)
+    with pytest.raises(engines.EngineError, match="root"):
         engines._pg_dsn()
+
+
+@needs_pg
+def test_seed_keeps_store_when_an_engine_fails(tmp_path, capsys, monkeypatch):
+    store = tmp_path / "keep.rl"
+    seed_mod.seed(store, {"sqlite->duckdb": SQLITE})
+    before = store.read_bytes()
+    monkeypatch.setenv("PG_DSN", "host=/nonexistent dbname=x")
+    monkeypatch.setattr(engines, "_pg_dsn_cache", None)
+    code, out = run(capsys, "--store", str(store), "seed")
+    assert (code, out["error"]["code"]) == (2, "SEED_INCOMPLETE")
+    assert store.read_bytes() == before

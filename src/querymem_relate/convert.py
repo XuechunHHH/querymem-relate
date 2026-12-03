@@ -74,8 +74,11 @@ def convert(sql: str, pair: Pair, setup: str = "", rules: list[Rule] | None = No
     parsed = sqlglot.parse(sql, read=pair.source)
     out.order_keys = order_keys(parsed[-1]) if parsed else None
 
-    # Column types the query reads usually come from the setup DDL, so DDL traps check it too.
+    # The schema usually comes from --setup, so gates and column-type traps check it too.
     ddl_nodes = [n for s in (sqlglot.parse(setup, read=pair.source) if setup.strip() else []) for n in s.walk()]
+    for gate in pair.gates:
+        if any(gate.match(n) for n in ddl_nodes):
+            out.gates.append(gate.id)
     for trap in pair.traps:
         if trap.ddl and any(trap.match(n) for n in ddl_nodes):
             out.traps.append(trap.id)

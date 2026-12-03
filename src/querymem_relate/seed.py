@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 import datetime
+import os
 from pathlib import Path
 
 from querymem_relate import engines, graph
 from querymem_relate.convert import convert, naive
-from querymem_relate.differential import MISMATCH, PASS, SOURCE_ERROR, TARGET_ERROR, DiffResult, differential_check
+from querymem_relate.differential import (
+    MISMATCH,
+    PASS,
+    SOURCE_ERROR,
+    TARGET_ERROR,
+    DiffResult,
+    differential_check,
+)
 from querymem_relate.knowledge import PAIRS, Pair, Test
 
 
@@ -51,9 +59,17 @@ def seed_pair(conn, pair: Pair, at: str) -> dict:
                 _diff(pair, t, convert(t.sql, pair, t.setup, rules=[]).target_sql),  # same converter, without it
                 _diff(pair, t, naive(t.sql, pair)),  # plain sqlglot.transpile, for contrast
             ))
-        # trusted: applied and correct on every test, and needed on at least one. redundant: correct
-        # but the converter already gets it right (a sqlglot upgrade can flip this, so reseed).
+        # A rule must stay out of inputs that are already correct, and those must pass untouched.
+        ignored = []
+        for t in rule.ignores:
+            conv = convert(t.sql, pair, t.setup, rules=[rule])
+            ignored.append((t, conv, _diff(pair, t, conv.target_sql)))
+        # trusted: applied and correct on every test, needed on at least one, and silent on every
+        # ignore test. redundant: correct but the converter already gets it right (a sqlglot upgrade
+        # can flip this, so reseed).
         if not all(rule.id in c.rules and r.verdict == PASS for _, c, r, _w, _p in rows):
+            status = "rejected"
+        elif any(rule.id in c.rules or d.verdict != PASS for _, c, d in ignored):
             status = "rejected"
         elif any(w.verdict != PASS for *_, w, _p in rows):
             status = "trusted"
@@ -66,6 +82,10 @@ def seed_pair(conn, pair: Pair, at: str) -> dict:
             graph.add_run(conn, tid, "rewrite", rewritten.verdict, rewritten.source, rewritten.target, versions, at)
             graph.add_run(conn, tid, "without_rule", without.verdict, without.source, without.target, versions, at)
             graph.add_run(conn, tid, "plain_sqlglot", plain.verdict, plain.source, plain.target, versions, at)
+        for i, (t, conv, d) in enumerate(ignored):
+            tid = f"{rule.id}#ignore{i}"
+            graph.add_test(conn, rule.id, tid, t.sql, t.setup, conv.target_sql)
+            graph.add_run(conn, tid, "ignore", d.verdict, d.source, d.target, versions, at)
         for trap_id in rule.warns:
             graph.link_warns(conn, rule.id, trap_id)
         report["rules"][rule.id] = status
@@ -94,20 +114,38 @@ def unavailable_pairs(pairs: dict[str, Pair] | None = None) -> dict[str, str]:
     return out
 
 
-def seed(path: Path = graph.DEFAULT_STORE, pairs: dict[str, Pair] | None = None) -> dict:
-    """Rebuild the store. A pair whose engine is not installed or does not start is skipped."""
+class SeedIncomplete(Exception):
+    def __init__(self, report: dict):
+        super().__init__("a pair was skipped")
+        self.report = report
+
+
+def seed(path: Path = graph.DEFAULT_STORE, pairs: dict[str, Pair] | None = None, *, allow_partial: bool = True) -> dict:
+    """Rebuild the store. A pair whose engine is not installed or does not start is skipped.
+
+    The new graph is written to a temp file and moved over `path` only at the end. Without
+    `allow_partial`, a skipped pair raises SeedIncomplete and the old store stays untouched.
+    """
+    path = Path(path)
     pairs = PAIRS if pairs is None else pairs
     missing = unavailable_pairs(pairs)
-    conn = graph.reset(path)
+    tmp = path.with_name(f".{path.stem}.{os.getpid()}.tmp{path.suffix}")  # Relate picks the layout from the suffix
+    conn = graph.reset(tmp)
     at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     report: dict = {"store": str(path), "pairs": {}}
-    for name, pair in pairs.items():
-        if name in missing:
-            report["pairs"][name] = {"skipped": "engine not installed", "fix": missing[name]}
-            continue
-        try:
-            report["pairs"][name] = seed_pair(conn, pair, at)
-        except engines.EngineError as e:
-            report["pairs"][name] = {"skipped": str(e), "fix": e.fix}
-    conn.close()
+    try:
+        for name, pair in pairs.items():
+            if name in missing:
+                report["pairs"][name] = {"skipped": "engine not installed", "fix": missing[name]}
+                continue
+            try:
+                report["pairs"][name] = seed_pair(conn, pair, at)
+            except engines.EngineError as e:
+                report["pairs"][name] = {"skipped": str(e), "fix": e.fix}
+    finally:
+        conn.close()
+    if not allow_partial and any("skipped" in p for p in report["pairs"].values()):
+        tmp.unlink(missing_ok=True)
+        raise SeedIncomplete(report)
+    os.replace(tmp, path)
     return report

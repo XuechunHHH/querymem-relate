@@ -3,30 +3,35 @@
 `ENGINES` maps each engine name to its sqlglot dialect and how to connect. sqlite and duckdb run
 in-process with fresh in-memory databases per check. postgres comes from pgserver: one PostgreSQL
 16 child process per Python process, deleted at exit. On macOS and Linux it listens on a Unix
-socket only. On Windows pgserver uses a local 127.0.0.1 port. Set PG_DSN to use another Postgres.
+socket only. On Windows pgserver uses a local 127.0.0.1 port with trust auth (see the README).
+Set PG_DSN to use another Postgres.
 
 User SQL is untrusted: it may come from an agent that copied it from anywhere. So every engine runs
-it with the least privilege that still lets a check work:
-- postgres: a NOSUPERUSER role with a statement timeout, in its own schema, dropped after the check.
-  A superuser could run shell commands with COPY ... TO PROGRAM.
-- duckdb: external access off and the configuration locked, so no file or network reads.
+it with the least privilege that still lets a check work, and every statement has a client-side
+deadline that the SQL cannot turn off:
+- postgres: a NOSUPERUSER role without CREATE on the database, in a schema the admin creates for
+  the check and drops afterwards. A superuser could run shell commands with COPY ... TO PROGRAM.
+- duckdb: external access off, memory and threads capped, and the configuration locked.
 - sqlite: ATTACH denied, so no file writes.
 """
 
 from __future__ import annotations
 
 import importlib.util
-import json
 import itertools
+import json
 import os
 import re
 import signal
 import sqlite3
 import sys
 import tempfile
+import threading
+import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Iterator
 
 import duckdb
@@ -35,9 +40,17 @@ from sqlglot.tokens import TokenType
 
 Executor = Callable[[str], list[tuple]]
 
+STATEMENT_TIMEOUT_S = 10.0
 PG_LOCALE = "en_US.UTF-8"
 PG_ROLE = "qm_runner"
-PG_STATEMENT_TIMEOUT = "10s"
+DUCKDB_CONFIG = {
+    "enable_external_access": False,
+    "memory_limit": "2GB",
+    "threads": 4,
+    "lock_configuration": True,
+}
+# A PG_DSN role holding any of these can run programs or touch server files.
+PG_DANGEROUS_ROLES = ("pg_execute_server_program", "pg_read_server_files", "pg_write_server_files")
 
 
 class EngineError(Exception):
@@ -49,13 +62,25 @@ class EngineError(Exception):
 
 
 class SetupError(Exception):
-    """The --setup SQL failed on one engine."""
+    """The --setup SQL failed. `side` is the engine it failed on."""
+
+    def __init__(self, message: str, side: str):
+        super().__init__(message)
+        self.side = side
 
 
-def sanitize(message: str) -> str:
-    """First line of an engine error, with local socket and temp paths removed."""
-    line = str(message).strip().splitlines()[0] if str(message).strip() else ""
-    return re.sub(r"(host=)?/[^\s\"']*querymem-pg-[^\s\"']*", "<local socket>", line)
+class StatementTimeout(Exception):
+    pass
+
+
+def sanitize(message: object) -> str:
+    """First line of an engine error, with local paths replaced by placeholders."""
+    text = str(message).strip()
+    line = text.splitlines()[0] if text else ""
+    line = re.sub(r"(host=)?/[^\s\"']*querymem-pg-[^\s\"']*", "<local socket>", line)
+    for path, label in ((tempfile.gettempdir(), "<tmp>"), (str(Path.home()), "~")):
+        line = line.replace(os.path.realpath(path), label).replace(path, label)
+    return line
 
 
 def split(sql: str, dialect: str) -> list[str]:
@@ -80,17 +105,11 @@ def _sqlite_connect():
     return conn
 
 
-# ---- duckdb -------------------------------------------------------------------------------------
-
-
-def _duckdb_connect():
-    return duckdb.connect(config={"enable_external_access": False, "lock_configuration": True})
-
-
 # ---- postgres -----------------------------------------------------------------------------------
 
 _pg_server = None
-_pg_dsn_cache: str | None = None
+_pg_admin_dsn: str | None = None  # pgserver only: the superuser, used to create and drop check schemas
+_pg_dsn_cache: str | None = None  # the DSN checked SQL runs as
 _pg_checks = itertools.count()
 
 
@@ -106,20 +125,36 @@ def _pg_install_hint() -> str:
     return "Run `uv sync --extra postgres`, or set PG_DSN."
 
 
-def _stop_on_signal() -> None:
-    """pgserver deletes its server in an atexit hook, and atexit does not run on SIGTERM.
-    Turn SIGTERM into a normal exit so the server and its temp directory are removed."""
-    if signal.getsignal(signal.SIGTERM) is signal.SIG_DFL:
-        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+def _exit_cleanly_on_signals() -> None:
+    """pgserver deletes its server in an atexit hook, and atexit does not run when SIGTERM or
+    SIGHUP kills the process. Turn both into a normal exit so the server and its directory go."""
+    for sig, code in ((getattr(signal, "SIGTERM", None), 143), (getattr(signal, "SIGHUP", None), 129)):
+        if sig is not None and signal.getsignal(sig) is signal.SIG_DFL:
+            signal.signal(sig, lambda *_, code=code: sys.exit(code))
+
+
+def _check_dsn_role(conn) -> None:
+    row = conn.execute(
+        "SELECT rolsuper, rolcreaterole, rolbypassrls, "
+        + ", ".join(f"pg_has_role(current_user, '{r}', 'MEMBER')" for r in PG_DANGEROUS_ROLES)
+        + " FROM pg_roles WHERE rolname = current_user"
+    ).fetchone()
+    names = ["superuser", "CREATEROLE", "BYPASSRLS", *PG_DANGEROUS_ROLES]
+    held = [n for n, v in zip(names, row, strict=True) if v]
+    if held:
+        raise EngineError(
+            f"PG_DSN connects as a role with {', '.join(held)}, which lets checked SQL run programs or reach server files.",
+            "Point PG_DSN at a disposable database with a plain role that has only CONNECT and CREATE on it.",
+        )
 
 
 def _pg_dsn() -> str:
-    """DSN of the restricted role in the check database.
+    """DSN that checked SQL runs as.
 
-    initdb takes its locale from the machine (en_US on a laptop, C on a CI runner), so checks use
-    a database created with a fixed locale. User SQL runs as a NOSUPERUSER role.
+    With pgserver: initdb takes its locale from the machine (en_US on a laptop, C on a CI runner),
+    so checks use a database created with a fixed locale, as a NOSUPERUSER role.
     """
-    global _pg_server, _pg_dsn_cache
+    global _pg_server, _pg_admin_dsn, _pg_dsn_cache
     if _pg_dsn_cache is not None:
         return _pg_dsn_cache
     import psycopg
@@ -129,29 +164,29 @@ def _pg_dsn() -> str:
         dsn = os.environ["PG_DSN"]
         try:
             with psycopg.connect(dsn, autocommit=True) as c:
-                superuser = c.execute("SELECT rolsuper FROM pg_roles WHERE rolname = current_user").fetchone()[0]
+                _check_dsn_role(c)
         except psycopg.Error as e:
             raise EngineError(f"Cannot connect with PG_DSN: {sanitize(e)}", "Check PG_DSN.") from None
-        if superuser:
-            raise EngineError(
-                "PG_DSN connects as a superuser, which lets checked SQL run shell commands.",
-                "Point PG_DSN at a disposable database with a non-superuser role.",
-            )
         _pg_dsn_cache = dsn
         return dsn
 
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        raise EngineError(
+            "pgserver changes the host when run as root (it adds a system user and opens directory permissions).",
+            "Run as a normal user, or set PG_DSN.",
+        )
     import pgserver
 
-    _stop_on_signal()
+    _exit_cleanly_on_signals()
     try:
         _pg_server = pgserver.get_server(tempfile.mkdtemp(prefix="querymem-pg-"), cleanup_mode="delete")
         admin_uri = _pg_server.get_uri()
         with psycopg.connect(admin_uri, autocommit=True) as admin:
             admin.execute(f"CREATE DATABASE querymem TEMPLATE template0 LOCALE '{PG_LOCALE}'")
             admin.execute(f"CREATE ROLE {PG_ROLE} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE")
-            admin.execute(f"ALTER ROLE {PG_ROLE} SET statement_timeout = '{PG_STATEMENT_TIMEOUT}'")
-            admin.execute(f"GRANT CONNECT, CREATE ON DATABASE querymem TO {PG_ROLE}")
-        with psycopg.connect(make_conninfo(admin_uri, dbname="querymem"), autocommit=True) as admin:
+            admin.execute(f"GRANT CONNECT ON DATABASE querymem TO {PG_ROLE}")
+        _pg_admin_dsn = make_conninfo(admin_uri, dbname="querymem")
+        with psycopg.connect(_pg_admin_dsn, autocommit=True) as admin:
             admin.execute("REVOKE ALL ON SCHEMA public FROM PUBLIC")
     except psycopg.errors.WrongObjectType as e:
         raise EngineError(
@@ -169,22 +204,48 @@ def _pg_session() -> Iterator:
     import psycopg
 
     dsn = _pg_dsn()
-    try:
-        conn = psycopg.connect(dsn, autocommit=True)
-    except psycopg.Error as e:
-        raise EngineError(f"Cannot connect to Postgres: {sanitize(e)}", "Check PG_DSN, or unset it to use pgserver.") from None
     # A random suffix, so a reused pid on a shared PG_DSN database never collides.
     schema = f"qm_{uuid.uuid4().hex[:12]}_{next(_pg_checks)}"
     try:
-        conn.execute(f"CREATE SCHEMA {schema}")
+        if _pg_admin_dsn:  # pgserver: the admin owns schema creation, so the role needs no CREATE
+            with psycopg.connect(_pg_admin_dsn, autocommit=True) as admin:
+                admin.execute(f"CREATE SCHEMA {schema} AUTHORIZATION {PG_ROLE}")
+        conn = psycopg.connect(dsn, autocommit=True)
+        if not _pg_admin_dsn:
+            conn.execute(f"CREATE SCHEMA {schema}")
         conn.execute(f"SET search_path TO {schema}")
+    except psycopg.Error as e:
+        raise EngineError(
+            f"Cannot open a Postgres check session: {sanitize(e)}",
+            "With PG_DSN, grant the role CONNECT and CREATE on the database.",
+        ) from None
+    try:
         yield conn
     finally:
-        try:
-            conn.execute("RESET search_path")
-            conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
-        finally:
+        _pg_cleanup(conn, schema)
+
+
+def _pg_cleanup(conn, schema: str) -> None:
+    """Checked SQL may leave a transaction open or aborted, so roll it back before dropping."""
+    import psycopg
+
+    try:
+        # autocommit connection: an explicit BEGIN in checked SQL is only visible to the server, so
+        # issue ROLLBACK directly. Outside a transaction it is a harmless warning.
+        conn.execute("ROLLBACK")
+    except psycopg.Error:
+        pass
+    try:
+        if _pg_admin_dsn:
             conn.close()
+            with psycopg.connect(_pg_admin_dsn, autocommit=True) as admin:
+                admin.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        else:
+            conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+    except psycopg.Error:
+        pass  # ponytail: a schema that cannot be dropped stays until the server exits
+    finally:
+        conn.close()
 
 
 # ---- registry -----------------------------------------------------------------------------------
@@ -196,6 +257,7 @@ class Engine:
     available: Callable[[], bool]
     session: Callable[[], object]  # a context manager that yields a connection
     version: Callable[[object], str]
+    cancel: Callable[[object], None] | None = None  # interrupts a running statement from another thread
     install: str = ""
 
 
@@ -209,8 +271,13 @@ def _closing(factory) -> Iterator:
 
 
 ENGINES: dict[str, Engine] = {
-    "sqlite": Engine("sqlite", lambda: True, lambda: _closing(_sqlite_connect), lambda _c: f"sqlite {sqlite3.sqlite_version}"),
-    "duckdb": Engine("duckdb", lambda: True, lambda: _closing(_duckdb_connect), lambda _c: f"duckdb {duckdb.__version__}"),
+    "sqlite": Engine(
+        "sqlite", lambda: True, lambda: _closing(_sqlite_connect), lambda _c: f"sqlite {sqlite3.sqlite_version}",
+    ),
+    "duckdb": Engine(
+        "duckdb", lambda: True, lambda: _closing(lambda: duckdb.connect(config=DUCKDB_CONFIG)),
+        lambda _c: f"duckdb {duckdb.__version__}", cancel=lambda c: c.interrupt(),
+    ),
     "postgres": Engine(
         "postgres",
         _pg_available,
@@ -218,6 +285,7 @@ ENGINES: dict[str, Engine] = {
         lambda c: "postgres {} ({})".format(*c.execute(
             "SELECT current_setting('server_version'), datcollate FROM pg_database WHERE datname = current_database()"
         ).fetchone()),
+        cancel=lambda c: c.cancel_safe(),
         install="uv sync --extra postgres",
     ),
 }
@@ -231,18 +299,53 @@ def install_hint(engine: str) -> str:
     return _pg_install_hint() if engine == "postgres" else f"Run `{ENGINES[engine].install or 'uv sync'}`."
 
 
+def _execute(conn, stmt: str, dialect: str):
+    """Run one statement with a deadline the SQL cannot change. sqlite checks it from a progress
+    handler. duckdb and postgres are cancelled from a timer thread."""
+    timed_out = threading.Event()
+    if dialect == "sqlite":
+        deadline = time.monotonic() + STATEMENT_TIMEOUT_S
+
+        def over() -> int:
+            if time.monotonic() > deadline:
+                timed_out.set()
+                return 1
+            return 0
+
+        conn.set_progress_handler(over, 10_000)
+        timer = None
+    else:
+        cancel = ENGINES[dialect].cancel
+
+        def fire() -> None:
+            timed_out.set()
+            cancel(conn)
+
+        timer = threading.Timer(STATEMENT_TIMEOUT_S, fire)
+        timer.daemon = True
+        timer.start()
+    try:
+        cur = conn.execute(stmt)
+        return cur, (cur.fetchall() if cur.description else [])
+    except Exception:
+        if timed_out.is_set():
+            raise StatementTimeout(f"statement timed out after {STATEMENT_TIMEOUT_S:g} s") from None
+        raise
+    finally:
+        if timer:
+            timer.cancel()
+        if dialect == "sqlite":
+            conn.set_progress_handler(None, 0)
+
+
 def _run(conn, sql: str, dialect: str) -> list[tuple]:
     """Run each statement and return the rows of the last one. DuckDB JSON comes back as text,
     so it is parsed here to match psycopg, which returns json and jsonb as Python objects."""
     rows: list[tuple] = []
     for stmt in split(sql, dialect):
-        cur = conn.execute(stmt)
-        if not cur.description:
-            rows = []
-            continue
-        rows = cur.fetchall()
-        if dialect == "duckdb":
-            json_cols = [i for i, d in enumerate(cur.description) if str(d[1]) == "JSON"]
+        cur, rows = _execute(conn, stmt, dialect)
+        if dialect == "duckdb" and cur.description:
+            json_cols = {i for i, d in enumerate(cur.description) if str(d[1]) == "JSON"}
             if json_cols:
                 rows = [tuple(json.loads(v) if i in json_cols and isinstance(v, str) else v for i, v in enumerate(r)) for r in rows]
     return rows
@@ -262,12 +365,12 @@ def executors(source: str, target: str, setup: str = "") -> Iterator[tuple[Execu
             try:
                 _run(s, setup, source)
             except Exception as e:  # noqa: BLE001
-                raise SetupError(f"setup failed on {source}: {sanitize(e)}") from None
+                raise SetupError(f"setup failed on {source}: {sanitize(e)}", source) from None
             try:
                 for stmt in sqlglot.transpile(setup, read=source, write=target):
-                    t.execute(stmt)
+                    _execute(t, stmt, target)
             except Exception as e:  # noqa: BLE001
-                raise SetupError(f"setup failed on {target} after transpile: {sanitize(e)}") from None
+                raise SetupError(f"setup failed on {target} after transpile: {sanitize(e)}", target) from None
         yield (lambda sql: _run(s, sql, source)), (lambda sql: _run(t, sql, target))
 
 
@@ -290,4 +393,3 @@ def schema_from_setup(setup: str, dialect: str) -> dict:
                 if isinstance(c, sqlglot.exp.ColumnDef)
             }
     return schema
-
