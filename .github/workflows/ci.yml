@@ -11,7 +11,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - run: uv sync --locked
+      # pgserver starts PostgreSQL inside the test process, on a Unix socket. No service container.
+      - run: uv sync --locked --extra postgres
       - run: uv run pytest -q
       # The committed store must open and answer queries.
       - run: uv run querymem why R-INT-DIV > /dev/null
+      - run: uv run querymem why PG-R-ROUND-FLOAT > /dev/null

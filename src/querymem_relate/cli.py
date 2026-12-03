@@ -12,11 +12,10 @@ from pathlib import Path
 
 import sqlglot
 
-from querymem_relate import graph
+from querymem_relate import engines, graph
 from querymem_relate.convert import convert
 from querymem_relate.differential import PASS, SOURCE_ERROR, differential_check
-from querymem_relate.engines import executors
-from querymem_relate.knowledge import RULES
+from querymem_relate.knowledge import PAIRS, pair as find_pair
 from querymem_relate.seed import seed
 
 MAX_ROWS = 20  # rows of each result shown in output, to keep it small for agent context
@@ -37,14 +36,23 @@ def cmd_seed(args) -> int:
 
 def cmd_check(args) -> int:
     setup = Path(args.setup).read_text() if args.setup else ""
+    pair = find_pair(args.source, args.target)
+    if pair is None:
+        return _error("UNKNOWN_PAIR", f"No knowledge for {args.source} -> {args.target}.", f"Use one of: {', '.join(PAIRS)}.")
+    for engine in (pair.source, pair.target):
+        if not engines.available(engine):
+            return _error("ENGINE_UNAVAILABLE", f"The {engine} engine is not installed.", f"Run `{engines.INSTALL.get(engine, 'uv sync')}`.")
     try:
         conn = graph.connect(Path(args.store), read_only=True)
     except FileNotFoundError as e:
         return _error("NO_STORE", str(e), "Run `querymem seed`.")
-    status = graph.statuses(conn)
-    trusted = [r for r in RULES if status.get(r.id) == "trusted"]
+    status = graph.statuses(conn, pair.source, pair.target)
+    if not status:
+        conn.close()
+        return _error("NO_PAIR_KNOWLEDGE", f"The store has no knowledge for {pair.name}.", "Install the engine and rerun `querymem seed`.")
+    trusted = [r for r in pair.rules if status.get(r.id) == "trusted"]
     try:
-        conv = convert(args.sql, setup, rules=trusted)
+        conv = convert(args.sql, pair, setup, rules=trusted)
     except sqlglot.errors.SqlglotError as e:
         return _error("PARSE_ERROR", str(e).splitlines()[0], "Pass valid SQLite SQL.")
 
@@ -53,11 +61,12 @@ def cmd_check(args) -> int:
     ev = graph.evidence(conn, conv.rules + traps + gates)
     conn.close()
 
-    src, tgt = executors(setup)
-    diff = differential_check(src, tgt, args.sql, conv.target_sql)
-    verification = {"verdict": diff.verdict}
+    src, tgt = engines.executors(pair.source, pair.target, setup)
+    diff = differential_check(src, tgt, args.sql, conv.target_sql, ordered=conv.ordered)
+    verification = {"verdict": diff.verdict, "ordered": conv.ordered}
     if diff.verdict == SOURCE_ERROR:
-        verification["note"] = "The query did not run on SQLite. Pass --setup with the tables it reads."
+        verification["error"] = diff.source
+        verification["note"] = f"The query did not run on {pair.source}. Pass --setup with the tables it reads."
     else:
         for side in ("source", "target"):
             val = getattr(diff, side)
@@ -75,6 +84,7 @@ def cmd_check(args) -> int:
         verdict = "safe"
 
     result = {
+        "pair": pair.name,
         "verdict": verdict,
         "target_sql": conv.target_sql,
         "plain_sqlglot_sql": conv.naive_sql,
@@ -100,13 +110,15 @@ def cmd_why(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="querymem", description="SQLite -> DuckDB migration checks backed by a Relate graph of proofs.")
+    ap = argparse.ArgumentParser(prog="querymem", description="SQL migration checks backed by a Relate graph of proofs.")
     ap.add_argument("--store", default=str(graph.DEFAULT_STORE), help="Relate store file (default: %(default)s)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("seed", help="Verify the built-in knowledge on both engines and rebuild the store.").set_defaults(fn=cmd_seed)
-    c = sub.add_parser("check", help="Convert one SQLite query to DuckDB and verify it.")
+    c = sub.add_parser("check", help="Convert one query to DuckDB and verify it on both engines.")
     c.add_argument("sql")
-    c.add_argument("--setup", help="SQLite file with the CREATE TABLE and INSERT statements the query needs.")
+    c.add_argument("--from", dest="source", default="sqlite", choices=sorted({p.source for p in PAIRS.values()}))
+    c.add_argument("--to", dest="target", default="duckdb", choices=sorted({p.target for p in PAIRS.values()}))
+    c.add_argument("--setup", help="File in the source dialect with the CREATE TABLE and INSERT statements the query needs.")
     c.set_defaults(fn=cmd_check)
     w = sub.add_parser("why", help="Show the tests and runs behind a rule, trap, or gate.")
     w.add_argument("id")

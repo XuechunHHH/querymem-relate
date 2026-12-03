@@ -1,66 +1,10 @@
-"""Day-0 SQLite -> DuckDB knowledge: rewrite rules, semantic traps, and gates.
-
-Nothing here is trusted as written. `querymem seed` runs every test on both engines and writes
-the outcome to the graph. A rule is seeded only if its rewrite passes and the plain sqlglot
-transpile does not (so the rule is both correct and necessary). A trap is seeded only if the
-engines really disagree. A gate is seeded only if the plain transpile fails on DuckDB.
-
-Classification (from QueryMem): a deterministic rewrite that is always correct is a rule. A
-construct with no DuckDB equivalent is a gate. A difference that depends on the data is a trap.
-"""
+"""SQLite -> DuckDB knowledge. Checked on SQLite 3.53.1 and DuckDB 2.0.1."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Callable
-
 from sqlglot import exp
 
-INT_TYPES = {exp.DataType.Type.INT, exp.DataType.Type.BIGINT, exp.DataType.Type.SMALLINT, exp.DataType.Type.TINYINT}
-FRACTIONAL_TYPES = {exp.DataType.Type.DOUBLE, exp.DataType.Type.FLOAT, exp.DataType.Type.DECIMAL}
-
-
-def _is(node: exp.Expression, types: set) -> bool:
-    return node.type is not None and node.type.this in types
-
-
-def _func(node: exp.Expression, name: str) -> bool:
-    return isinstance(node, exp.Anonymous) and node.name.upper() == name
-
-
-@dataclass
-class Test:
-    sql: str
-    setup: str = ""
-    ordered: bool = False
-
-
-@dataclass
-class Rule:
-    id: str
-    summary: str
-    match: Callable[[exp.Expression], bool]
-    rewrite: Callable[[exp.Expression], exp.Expression]
-    tests: list[Test]
-    warns: list[str] = field(default_factory=list)  # trap ids that still apply after the rewrite
-
-
-@dataclass
-class Trap:
-    id: str
-    summary: str
-    match: Callable[[exp.Expression], bool]
-    tests: list[Test]
-
-
-@dataclass
-class Gate:
-    id: str
-    summary: str
-    suggestion: str
-    keyword: str  # upper-case token in the source SQL
-    tests: list[Test]
-
+from querymem_relate.knowledge.base import FRACTIONAL_TYPES, INT_TYPES, Gate, Pair, Rule, Test, Trap, _func, _is
 
 RULES = [
     Rule(
@@ -160,3 +104,6 @@ GATES = [
         [Test("SELECT length(randomblob(4))")],
     ),
 ]
+
+
+PAIR = Pair("sqlite", "duckdb", RULES, TRAPS, GATES)

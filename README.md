@@ -22,7 +22,8 @@ When a rule fails an audit, one Cypher traversal returns every conversion derive
 - What the graph models:
 
 ```
-(:Rule|:Trap|:Gate {id, summary, status})
+(:Rule|:Trap|:Gate {id, summary, status, source, target})
+(:Rule|:Trap|:Gate)-[:FROM]->(:Dialect), (:Rule|:Trap|:Gate)-[:TO]->(:Dialect)
 (:Test {sql, setup, target_sql})-[:CHECKS]->(:Rule|:Trap|:Gate)
 (:Run {kind, verdict, source_result, target_result, engines, at})-[:OF]->(:Test)
 (:Rule)-[:WARNS]->(:Trap)
@@ -51,6 +52,19 @@ uv run querymem seed               # re-verify all knowledge and rebuild data/qu
 uv run pytest
 ```
 
+### Postgres to DuckDB (optional)
+
+```bash
+uv sync --extra postgres
+uv run querymem check "SELECT name, round(price) FROM products ORDER BY name" --from postgres --setup examples/products.pg.sql
+```
+
+`PG-R-ROUND-FLOAT` rewrites `round()` to `round_even()`, because Postgres rounds floats half to even. The verdict is still `mismatch`: `PG-T-COLLATION` explains why. Postgres sorts `_sample, apple, Banana, cherry` (en_US), and DuckDB sorts `Banana, _sample, apple, cherry` (bytes).
+
+No Docker. The extra installs [pgserver](https://github.com/orm011/pgserver), which ships PostgreSQL 16 binaries. The first Postgres check in a process starts a private server in a temp directory. It listens on a Unix socket only, with no TCP port, and is deleted at exit. Each check runs in a fresh schema. Set `PG_DSN` to use another Postgres instead. pgserver has wheels for Python 3.12 and earlier, which is why the project pins 3.12.
+
+Without the extra, `seed` skips the Postgres pair and `check --from postgres` returns `ENGINE_UNAVAILABLE` with the install command.
+
 ## Where the data lives
 
-`data/querymem.rl`, committed to this repo.
+`data/querymem.rl`, committed to this repo and seeded with every pair.

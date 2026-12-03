@@ -1,14 +1,25 @@
-"""Embedded source and target engines. Each check gets fresh in-memory databases."""
+"""Source and target engines, all without a separately installed server.
+
+sqlite and duckdb run in-process with fresh in-memory databases per check. postgres comes from
+pgserver: one PostgreSQL 16 child process per Python process, Unix socket only, deleted at exit,
+with a fresh schema per check. Set PG_DSN to use any other Postgres instead.
+"""
 
 from __future__ import annotations
 
+import importlib.util
+import itertools
+import os
 import sqlite3
+import tempfile
+from typing import Callable
 
 import duckdb
 import sqlglot
 
-SOURCE = "sqlite"
-TARGET = "duckdb"
+Executor = Callable[[str], list[tuple]]
+
+INSTALL = {"postgres": "uv sync --extra postgres"}
 
 
 def split(sql: str) -> list[str]:
@@ -16,44 +27,85 @@ def split(sql: str) -> list[str]:
     return [p.strip() for p in sql.split(";") if p.strip()]
 
 
-def engine_versions() -> str:
-    return f"sqlite {sqlite3.sqlite_version} / duckdb {duckdb.__version__} / sqlglot {sqlglot.__version__}"
+def available(engine: str) -> bool:
+    if engine == "postgres":
+        return bool(os.environ.get("PG_DSN")) or (
+            importlib.util.find_spec("pgserver") is not None and importlib.util.find_spec("psycopg") is not None
+        )
+    return engine in ("sqlite", "duckdb")
 
 
-def executors(setup: str = ""):
-    """Return (sqlite_exec, duckdb_exec), each with `setup` already run.
+def _run(conn, sql: str) -> list[tuple]:
+    """Run each statement and return the rows of the last one."""
+    rows: list[tuple] = []
+    for stmt in split(sql):
+        cur = conn.execute(stmt)
+        rows = cur.fetchall() if cur.description else []
+    return rows
 
-    `setup` is SQLite SQL. DuckDB gets the sqlglot transpile of it, so both sides hold the
-    same tables and rows.
+
+_pg_server = None
+_pg_schemas = itertools.count()
+
+
+def _pg_dsn() -> str:
+    global _pg_server
+    if os.environ.get("PG_DSN"):
+        return os.environ["PG_DSN"]
+    if _pg_server is None:
+        import pgserver
+
+        _pg_server = pgserver.get_server(tempfile.mkdtemp(prefix="querymem-pg-"), cleanup_mode="delete")
+    return _pg_server.get_uri()
+
+
+def _connect(engine: str):
+    if engine == "sqlite":
+        return sqlite3.connect(":memory:")
+    if engine == "duckdb":
+        return duckdb.connect()
+    if engine == "postgres":
+        import psycopg
+
+        conn = psycopg.connect(_pg_dsn(), autocommit=True)
+        schema = f"qm_{os.getpid()}_{next(_pg_schemas)}"
+        conn.execute(f"CREATE SCHEMA {schema}")
+        conn.execute(f"SET search_path TO {schema}")
+        return conn
+    raise ValueError(f"unknown engine {engine}")
+
+
+def executors(source: str, target: str, setup: str = "") -> tuple[Executor, Executor]:
+    """Return (source_exec, target_exec), each with `setup` already run.
+
+    `setup` is in the source dialect. The target gets the sqlglot transpile of it, so both sides
+    hold the same tables and rows.
     """
-    s = sqlite3.connect(":memory:")
-    d = duckdb.connect()
+    s, t = _connect(source), _connect(target)
     if setup.strip():
-        s.executescript(setup)
-        for stmt in sqlglot.transpile(setup, read=SOURCE, write=TARGET):
-            d.execute(stmt)
-
-    def run(conn, sql: str) -> list[tuple]:
-        """Run each statement and return the rows of the last one."""
-        rows: list[tuple] = []
-        for stmt in split(sql):
-            rows = conn.execute(stmt).fetchall()
-        return rows
-
-    return (lambda sql: run(s, sql)), (lambda sql: run(d, sql))
+        _run(s, setup)
+        for stmt in sqlglot.transpile(setup, read=source, write=target):
+            t.execute(stmt)
+    return (lambda sql: _run(s, sql)), (lambda sql: _run(t, sql))
 
 
+def engine_versions(source: str, target: str) -> str:
+    versions = {
+        "sqlite": lambda: f"sqlite {sqlite3.sqlite_version}",
+        "duckdb": lambda: f"duckdb {duckdb.__version__}",
+        "postgres": lambda: "postgres " + _run(_connect("postgres"), "SHOW server_version")[0][0],
+    }
+    return " / ".join([versions[source](), versions[target](), f"sqlglot {sqlglot.__version__}"])
 
-def schema_from_setup(setup: str) -> dict:
+
+def schema_from_setup(setup: str, dialect: str) -> dict:
     """Column types from CREATE TABLE statements, for sqlglot type annotation."""
     schema: dict[str, dict[str, str]] = {}
-    for stmt in sqlglot.parse(setup, read=SOURCE) if setup.strip() else []:
+    for stmt in sqlglot.parse(setup, read=dialect) if setup.strip() else []:
         if isinstance(stmt, sqlglot.exp.Create) and isinstance(stmt.this, sqlglot.exp.Schema):
-            table = stmt.this.this.name
-            cols = {
-                c.name: (c.args["kind"].sql(dialect=SOURCE) if c.args.get("kind") else "TEXT")
+            schema[stmt.this.this.name] = {
+                c.name: (c.args["kind"].sql(dialect=dialect) if c.args.get("kind") else "TEXT")
                 for c in stmt.this.expressions
                 if isinstance(c, sqlglot.exp.ColumnDef)
             }
-            schema[table] = cols
     return schema

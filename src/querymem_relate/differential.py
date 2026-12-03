@@ -29,7 +29,8 @@ def normalize_value(v: Any) -> Any:
     """
     if v is None or isinstance(v, bool):
         return v
-    if isinstance(v, int) and v in (0, 1):
+    if isinstance(v, (int, decimal.Decimal)) and v in (0, 1):
+        # Decimal too: Postgres returns extract(dow ...) as Decimal('0') where DuckDB returns 0.
         return bool(v)
     if isinstance(v, float):
         return decimal.Decimal(str(v))
