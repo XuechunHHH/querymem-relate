@@ -83,6 +83,11 @@ def statuses(conn, source: str, target: str) -> dict[str, str]:
     }
 
 
+def has_dialects(conn) -> bool:
+    """False for a store seeded before dialect pairs existed."""
+    return bool(conn.execute("MATCH (d:Dialect) RETURN count(d) AS n").data()[0]["n"])
+
+
 def evidence(conn, ids: list[str]) -> dict[str, dict]:
     """Per knowledge id: summary, status, and run counts by kind and verdict."""
     rows = conn.execute(

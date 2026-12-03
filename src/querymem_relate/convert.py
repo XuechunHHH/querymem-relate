@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from dataclasses import dataclass, field
 
 import sqlglot
@@ -25,7 +24,9 @@ class Conversion:
     rules: list[str] = field(default_factory=list)
     traps: list[str] = field(default_factory=list)
     gates: list[str] = field(default_factory=list)
-    ordered: bool = False  # the last statement has a top-level ORDER BY, so row order is part of the result
+    # Result columns of the last statement's top-level ORDER BY. None: no ORDER BY, so rows compare
+    # as a multiset. []: ORDER BY on something that is not a result column, so order is not checked.
+    order_keys: list[int] | None = None
 
 
 def naive(sql: str, pair: Pair) -> str:
@@ -42,16 +43,48 @@ def _typed(stmt: exp.Expression, schema: dict, dialect: str) -> exp.Expression:
     return annotate_types(stmt, schema=schema or None)
 
 
+def order_keys(stmt: exp.Expression) -> list[int] | None:
+    """Indexes of the result columns a top-level ORDER BY sorts on."""
+    order = stmt.args.get("order")
+    if not order:
+        return None
+    if not isinstance(stmt, exp.Select) or any(isinstance(p, exp.Star) for p in stmt.expressions):
+        return []
+    names = [p.alias_or_name for p in stmt.expressions]
+    sqls = [(p.this if isinstance(p, exp.Alias) else p).sql() for p in stmt.expressions]
+    keys = []
+    for o in order.expressions:
+        k = o.this
+        if isinstance(k, exp.Literal) and k.is_int and 1 <= int(k.this) <= len(names):
+            keys.append(int(k.this) - 1)
+        elif isinstance(k, exp.Column) and not k.table and k.name in names:
+            keys.append(names.index(k.name))
+        elif k.sql() in sqls:
+            keys.append(sqls.index(k.sql()))
+        else:
+            return []
+    return keys
+
+
 def convert(sql: str, pair: Pair, setup: str = "", rules: list[Rule] | None = None) -> Conversion:
     """Convert `sql`. `rules` restricts which rewrites apply (seed uses this to test one rule)."""
     rules = pair.rules if rules is None else rules
     schema = schema_from_setup(setup, pair.source)
-    upper = sql.upper()
     out = Conversion(target_sql="", naive_sql=naive(sql, pair))
-    out.gates = [g.id for g in pair.gates if re.search(rf"\b{re.escape(g.keyword)}\b", upper)]
+    parsed = sqlglot.parse(sql, read=pair.source)
+    out.order_keys = order_keys(parsed[-1]) if parsed else None
+
+    # Column types the query reads usually come from the setup DDL, so DDL traps check it too.
+    ddl_nodes = [n for s in (sqlglot.parse(setup, read=pair.source) if setup.strip() else []) for n in s.walk()]
+    for trap in pair.traps:
+        if trap.ddl and any(trap.match(n) for n in ddl_nodes):
+            out.traps.append(trap.id)
 
     statements = []
-    for stmt in sqlglot.parse(sql, read=pair.source):
+    for stmt in parsed:
+        for gate in pair.gates:
+            if gate.id not in out.gates and any(gate.match(n) for n in stmt.walk()):
+                out.gates.append(gate.id)
         stmt = _typed(stmt, schema, pair.source)
         for rule in rules:
             def apply(node, rule=rule):
@@ -67,5 +100,4 @@ def convert(sql: str, pair: Pair, setup: str = "", rules: list[Rule] | None = No
                 out.traps.append(trap.id)
         statements.append(stmt.sql(dialect=pair.target))
     out.target_sql = ";\n".join(statements)
-    out.ordered = bool(stmt.args.get("order")) if statements else False
     return out

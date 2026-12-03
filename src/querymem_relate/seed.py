@@ -7,13 +7,17 @@ from pathlib import Path
 
 from querymem_relate import engines, graph
 from querymem_relate.convert import convert, naive
-from querymem_relate.differential import MISMATCH, PASS, TARGET_ERROR, differential_check
+from querymem_relate.differential import MISMATCH, PASS, SOURCE_ERROR, TARGET_ERROR, DiffResult, differential_check
 from querymem_relate.knowledge import PAIRS, Pair, Test
 
 
-def _diff(pair: Pair, test: Test, target_sql: str):
-    src, tgt = engines.executors(pair.source, pair.target, test.setup)
-    return differential_check(src, tgt, test.sql, target_sql, ordered=test.ordered)
+def _diff(pair: Pair, test: Test, target_sql: str) -> DiffResult:
+    order = convert(test.sql, pair, test.setup, rules=[]).order_keys
+    try:
+        with engines.executors(pair.source, pair.target, test.setup) as (src, tgt):
+            return differential_check(src, tgt, test.sql, target_sql, order_keys=order)
+    except engines.SetupError as e:
+        return DiffResult(SOURCE_ERROR, source=str(e))
 
 
 def seed_pair(conn, pair: Pair, at: str) -> dict:
@@ -23,39 +27,42 @@ def seed_pair(conn, pair: Pair, at: str) -> dict:
     graph.add_dialect(conn, pair.target)
     kw = {"source": pair.source, "target": pair.target}
 
+    # Every item must also be detected on its own tests, so a matcher that never fires can't be
+    # trusted or confirmed.
     for trap in pair.traps:
-        results = [(t, convert(t.sql, pair, t.setup).target_sql) for t in trap.tests]
-        diffs = [_diff(pair, t, sql) for t, sql in results]
-        status = "confirmed" if all(d.verdict == MISMATCH for d in diffs) else "unconfirmed"
+        convs = [convert(t.sql, pair, t.setup) for t in trap.tests]
+        diffs = [_diff(pair, t, c.target_sql) for t, c in zip(trap.tests, convs, strict=True)]
+        ok = all(d.verdict == MISMATCH for d in diffs) and all(trap.id in c.traps for c in convs)
+        status = "confirmed" if ok else "unconfirmed"
         graph.add_knowledge(conn, "Trap", trap.id, trap.summary, status, **kw)
-        for i, ((t, sql), d) in enumerate(zip(results, diffs)):
-            graph.add_test(conn, trap.id, f"{trap.id}#{i}", t.sql, t.setup, sql)
+        for i, (t, c, d) in enumerate(zip(trap.tests, convs, diffs, strict=True)):
+            graph.add_test(conn, trap.id, f"{trap.id}#{i}", t.sql, t.setup, c.target_sql)
             graph.add_run(conn, f"{trap.id}#{i}", "converted", d.verdict, d.source, d.target, versions, at)
         report["traps"][trap.id] = status
 
     for rule in pair.rules:
         rows = []
         for t in rule.tests:
-            target_sql = convert(t.sql, pair, t.setup, rules=[rule]).target_sql
+            conv = convert(t.sql, pair, t.setup, rules=[rule])
             rows.append((
                 t,
-                target_sql,
-                _diff(pair, t, target_sql),  # with the rule
+                conv,
+                _diff(pair, t, conv.target_sql),  # with the rule
                 _diff(pair, t, convert(t.sql, pair, t.setup, rules=[]).target_sql),  # same converter, without it
                 _diff(pair, t, naive(t.sql, pair)),  # plain sqlglot.transpile, for contrast
             ))
-        # trusted: correct on every test and needed on at least one. redundant: correct but the
-        # converter already gets it right (a sqlglot upgrade can flip this, so reseed after one).
-        if not all(r[2].verdict == PASS for r in rows):
+        # trusted: applied and correct on every test, and needed on at least one. redundant: correct
+        # but the converter already gets it right (a sqlglot upgrade can flip this, so reseed).
+        if not all(rule.id in c.rules and r.verdict == PASS for _, c, r, _w, _p in rows):
             status = "rejected"
-        elif any(r[3].verdict != PASS for r in rows):
+        elif any(w.verdict != PASS for *_, w, _p in rows):
             status = "trusted"
         else:
             status = "redundant"
         graph.add_knowledge(conn, "Rule", rule.id, rule.summary, status, **kw)
-        for i, (t, target_sql, rewritten, without, plain) in enumerate(rows):
+        for i, (t, conv, rewritten, without, plain) in enumerate(rows):
             tid = f"{rule.id}#{i}"
-            graph.add_test(conn, rule.id, tid, t.sql, t.setup, target_sql)
+            graph.add_test(conn, rule.id, tid, t.sql, t.setup, conv.target_sql)
             graph.add_run(conn, tid, "rewrite", rewritten.verdict, rewritten.source, rewritten.target, versions, at)
             graph.add_run(conn, tid, "without_rule", without.verdict, without.source, without.target, versions, at)
             graph.add_run(conn, tid, "plain_sqlglot", plain.verdict, plain.source, plain.target, versions, at)
@@ -64,28 +71,43 @@ def seed_pair(conn, pair: Pair, at: str) -> dict:
         report["rules"][rule.id] = status
 
     for gate in pair.gates:
-        diffs = [(t, naive(t.sql, pair)) for t in gate.tests]
-        diffs = [(t, sql, _diff(pair, t, sql)) for t, sql in diffs]
-        status = "confirmed" if all(d.verdict == TARGET_ERROR for *_, d in diffs) else "unconfirmed"
-        graph.add_knowledge(conn, "Gate", gate.id, gate.summary, status, suggestion=gate.suggestion, keyword=gate.keyword, **kw)
-        for i, (t, sql, d) in enumerate(diffs):
-            graph.add_test(conn, gate.id, f"{gate.id}#{i}", t.sql, t.setup, sql)
+        convs = [convert(t.sql, pair, t.setup) for t in gate.tests]
+        diffs = [_diff(pair, t, naive(t.sql, pair)) for t in gate.tests]
+        ok = all(d.verdict == TARGET_ERROR for d in diffs) and all(gate.id in c.gates for c in convs)
+        status = "confirmed" if ok else "unconfirmed"
+        graph.add_knowledge(conn, "Gate", gate.id, gate.summary, status, suggestion=gate.suggestion, **kw)
+        for i, (t, d) in enumerate(zip(gate.tests, diffs, strict=True)):
+            graph.add_test(conn, gate.id, f"{gate.id}#{i}", t.sql, t.setup, naive(t.sql, pair))
             graph.add_run(conn, f"{gate.id}#{i}", "plain_sqlglot", d.verdict, d.source, d.target, versions, at)
         report["gates"][gate.id] = status
     return report
 
 
-def seed(path: Path = graph.DEFAULT_STORE, pairs: dict[str, Pair] | None = None) -> dict:
-    """Rebuild the store. A pair whose source or target engine is not installed is skipped."""
+def unavailable_pairs(pairs: dict[str, Pair] | None = None) -> dict[str, str]:
+    """Pair name to the install hint, for every pair whose engines are not installed."""
     pairs = PAIRS if pairs is None else pairs
+    out = {}
+    for name, pair in pairs.items():
+        missing = [e for e in (pair.source, pair.target) if not engines.available(e)]
+        if missing:
+            out[name] = engines.install_hint(missing[0])
+    return out
+
+
+def seed(path: Path = graph.DEFAULT_STORE, pairs: dict[str, Pair] | None = None) -> dict:
+    """Rebuild the store. A pair whose engine is not installed or does not start is skipped."""
+    pairs = PAIRS if pairs is None else pairs
+    missing = unavailable_pairs(pairs)
     conn = graph.reset(path)
     at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     report: dict = {"store": str(path), "pairs": {}}
     for name, pair in pairs.items():
-        missing = [e for e in (pair.source, pair.target) if not engines.available(e)]
-        if missing:
-            report["pairs"][name] = {"skipped": f"engine not installed: {', '.join(missing)}", "fix": engines.INSTALL.get(missing[0], "")}
-        else:
+        if name in missing:
+            report["pairs"][name] = {"skipped": "engine not installed", "fix": missing[name]}
+            continue
+        try:
             report["pairs"][name] = seed_pair(conn, pair, at)
+        except engines.EngineError as e:
+            report["pairs"][name] = {"skipped": str(e), "fix": e.fix}
     conn.close()
     return report

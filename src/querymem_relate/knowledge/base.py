@@ -8,6 +8,7 @@ disagree. A gate is confirmed only if the plain transpile fails on the target.
 Classification (from QueryMem): a deterministic rewrite that is always correct is a rule. A
 construct with no target equivalent is a gate. A difference that depends on the data is a trap.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -19,12 +20,13 @@ INT_TYPES = {exp.DataType.Type.INT, exp.DataType.Type.BIGINT, exp.DataType.Type.
 FRACTIONAL_TYPES = {exp.DataType.Type.DOUBLE, exp.DataType.Type.FLOAT, exp.DataType.Type.DECIMAL}
 
 
-def _is(node: exp.Expression, types: set) -> bool:
-    return node.type is not None and node.type.this in types
+def is_type(node: exp.Expression, types: set) -> bool:
+    return isinstance(node, exp.Expression) and node.type is not None and node.type.this in types
 
 
-def _func(node: exp.Expression, name: str) -> bool:
-    return isinstance(node, exp.Anonymous) and node.name.upper() == name
+def is_func(node: exp.Expression, *names: str) -> bool:
+    """A function sqlglot does not model, by name."""
+    return isinstance(node, exp.Anonymous) and node.name.upper() in names
 
 
 @dataclass
@@ -32,7 +34,6 @@ class Test:
     __test__ = False  # not a pytest test class
     sql: str
     setup: str = ""
-    ordered: bool = False
 
 
 @dataclass
@@ -51,6 +52,7 @@ class Trap:
     summary: str
     match: Callable[[exp.Expression], bool]
     tests: list[Test]
+    ddl: bool = False  # also matched against --setup DDL, for column types the query reads
 
 
 @dataclass
@@ -58,10 +60,8 @@ class Gate:
     id: str
     summary: str
     suggestion: str
-    keyword: str  # upper-case token in the source SQL
+    match: Callable[[exp.Expression], bool]  # matched on the parsed AST, never on raw text
     tests: list[Test]
-
-
 
 
 @dataclass

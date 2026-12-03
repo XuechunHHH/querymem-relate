@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from sqlglot import exp
 
-from querymem_relate.knowledge.base import FRACTIONAL_TYPES, INT_TYPES, Gate, Pair, Rule, Test, Trap, _func, _is
+from querymem_relate.knowledge.base import FRACTIONAL_TYPES, INT_TYPES, Gate, Pair, Rule, Test, Trap, is_func, is_type
 
 RULES = [
     Rule(
         "R-INT-DIV",
         "SQLite truncates integer / integer. DuckDB `/` returns a fraction, and CAST rounds it. Use `//`.",
-        lambda n: isinstance(n, exp.Div) and _is(n.left, INT_TYPES) and _is(n.right, INT_TYPES),
+        lambda n: isinstance(n, exp.Div) and is_type(n.left, INT_TYPES) and is_type(n.right, INT_TYPES),
         lambda n: exp.IntDiv(this=n.left.copy(), expression=exp.Nullif(this=n.right.copy(), expression=exp.Literal.number(0))),
         [
             Test("SELECT 7/2, -7/2, 7/-2, 7/0"),
@@ -20,7 +20,7 @@ RULES = [
     Rule(
         "R-CAST-TRUNC",
         "SQLite CAST(real AS INTEGER) truncates. DuckDB rounds. Truncate first.",
-        lambda n: isinstance(n, exp.Cast) and n.to.this in INT_TYPES and _is(n.this, FRACTIONAL_TYPES),
+        lambda n: isinstance(n, exp.Cast) and n.to.this in INT_TYPES and is_type(n.this, FRACTIONAL_TYPES),
         lambda n: exp.Cast(this=exp.Anonymous(this="trunc", expressions=[n.this.copy()]), to=n.to.copy()),
         [
             Test("SELECT CAST(3.9 AS INTEGER), CAST(-3.9 AS INTEGER), CAST(2.5 AS INTEGER)"),
@@ -41,7 +41,7 @@ RULES = [
     Rule(
         "R-JULIANDAY",
         "DuckDB has no julianday(). Compute it from the epoch.",
-        lambda n: _func(n, "JULIANDAY") and len(n.expressions) == 1,
+        lambda n: is_func(n, "JULIANDAY") and len(n.expressions) == 1,
         # Parenthesized: julianday(a) - julianday(b) must not become `... - x + 2440587.5`.
         lambda n: exp.Paren(this=exp.Add(
             this=exp.Div(
@@ -55,7 +55,7 @@ RULES = [
     Rule(
         "R-TOTAL",
         "DuckDB has no total(). total() is a float SUM that returns 0.0 for no rows.",
-        lambda n: _func(n, "TOTAL") and len(n.expressions) == 1,
+        lambda n: is_func(n, "TOTAL") and len(n.expressions) == 1,
         lambda n: exp.Cast(
             this=exp.Coalesce(this=exp.Sum(this=n.expressions[0].copy()), expressions=[exp.Literal.number(0)]),
             to=exp.DataType.build("DOUBLE"),
@@ -83,7 +83,7 @@ TRAPS = [
     Trap(
         "T-TYPEOF-NAMES",
         "typeof() exists in both engines but returns different type names ('integer' vs 'INTEGER', 'real' vs 'DOUBLE').",
-        lambda n: isinstance(n, exp.Typeof) or _func(n, "TYPEOF"),
+        lambda n: isinstance(n, exp.Typeof) or is_func(n, "TYPEOF"),
         [Test("SELECT typeof(1), typeof(1.5), typeof('a')")],
     ),
 ]
@@ -93,15 +93,15 @@ GATES = [
         "G-AUTOINCREMENT",
         "sqlglot drops AUTOINCREMENT, so DuckDB rejects inserts that omit the id.",
         "Create a SEQUENCE and use `id INTEGER PRIMARY KEY DEFAULT nextval('seq')`.",
-        "AUTOINCREMENT",
+        lambda n: isinstance(n, exp.AutoIncrementColumnConstraint),
         [Test("CREATE TABLE a(id INTEGER PRIMARY KEY AUTOINCREMENT, n TEXT); INSERT INTO a(n) VALUES ('x'); SELECT id, n FROM a")],
     ),
     Gate(
         "G-RANDOMBLOB",
         "DuckDB has no randomblob() or zeroblob().",
         "Generate bytes in the application, or use `random()` if any value will do.",
-        "RANDOMBLOB",
-        [Test("SELECT length(randomblob(4))")],
+        lambda n: is_func(n, "RANDOMBLOB", "ZEROBLOB"),
+        [Test("SELECT length(randomblob(4))"), Test("SELECT zeroblob(2)")],
     ),
 ]
 
