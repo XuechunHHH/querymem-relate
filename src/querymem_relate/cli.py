@@ -7,6 +7,7 @@ Exit codes: 0 ok; 1 the query is blocked, the engines disagree, or the query cou
 from __future__ import annotations
 
 import argparse
+import contextvars
 import json
 import re
 import sys
@@ -34,9 +35,29 @@ WHY_NEXT = "Run `querymem why <id>` to see the tests and runs behind any rule, t
 MISSING_RELATION = re.compile(r'relation "[^"]+" does not exist|no such table|Table with name \S+ does not exist', re.IGNORECASE)
 
 
+# The MCP server collects results here instead of printing: stdio MCP uses stdout for the protocol.
+_sink: contextvars.ContextVar[list | None] = contextvars.ContextVar("querymem_sink", default=None)
+
+
 def _emit(obj: dict, code: int = 0) -> int:
-    print(json.dumps(jsonable(obj), indent=2, default=str, allow_nan=False, ensure_ascii=False))
+    text = json.dumps(jsonable(obj), indent=2, default=str, allow_nan=False, ensure_ascii=False)
+    sink = _sink.get()
+    if sink is not None:
+        sink.append(json.loads(text))
+    else:
+        print(text)
     return code
+
+
+def call(argv: list[str]) -> tuple[int, dict]:
+    """Run a command and return (exit code, its JSON) without printing. Used by the MCP server."""
+    out: list = []
+    token = _sink.set(out)
+    try:
+        code = main(argv)
+    finally:
+        _sink.reset(token)
+    return code, (out[-1] if out else {})
 
 
 def _error(code: str, message: str, fix: str) -> int:
@@ -215,7 +236,9 @@ def cmd_eval(args) -> int:
     on_default = Path(args.store).resolve() == graph.DEFAULT_STORE.resolve()
     out = Path(args.workload) / name if on_default else Path(args.store).resolve().parent / f"{Path(args.workload).name}.{name}"
     out.write_text(json.dumps(jsonable(report), indent=2, default=str, ensure_ascii=False) + "\n")
-    return _emit({"headline": report["headline"], "totals": report["totals"], "report": str(out)})
+    differ = [{"query": q["name"], "bucket": q["bucket"], "rules": q["rules"], "traps": q["traps"]}
+              for q in report["queries"] if q["bucket"] != "correct"]
+    return _emit({"headline": report["headline"], "totals": report["totals"], "not_correct_with_plain_transpile": differ, "report": str(out)})
 
 
 def _known_rule(rule_id: str, store: str | None = None):
@@ -290,6 +313,28 @@ def cmd_propose_rule(args) -> int:
     return _emit(report, 0 if report["status"] == "trusted" else 1)
 
 
+def cmd_demo(args) -> int:
+    from querymem_relate import demo
+
+    try:
+        report = demo.run(Path(args.store))
+    except engines.EngineError as e:
+        return _error("ENGINE_START_FAILED", str(e), e.fix)
+    if args.json:
+        return _emit(report, 0 if report["ok"] else 1)
+    print(demo.render(report))
+    return 0 if report["ok"] else 1
+
+
+def cmd_mcp(args) -> int:
+    try:
+        from querymem_relate import mcp_server
+    except ImportError:
+        return _error("MCP_UNAVAILABLE", "The MCP server needs the mcp extra.", "Run `uv sync --extra mcp`.")
+    mcp_server.serve(args.store)
+    return 0
+
+
 def cmd_why(args) -> int:
     try:
         conn = graph.connect(Path(args.store), read_only=True)
@@ -344,11 +389,17 @@ def main(argv: list[str] | None = None) -> int:
     pr.add_argument("--from", dest="source", default="sqlite", choices=sorted({p.source for p in PAIRS.values()}))
     pr.add_argument("--to", dest="target", default="duckdb", choices=sorted({p.target for p in PAIRS.values()}))
     pr.set_defaults(fn=cmd_propose_rule)
+    mc = sub.add_parser("mcp", help="Run a stdio MCP server with read-only tools: check, why, impact, results.")
+    mc.set_defaults(fn=cmd_mcp)
+    dm = sub.add_parser("demo", help="Run the whole arc on a temp copy of the store: numbers, quarantine, blast radius, replacement.")
+    dm.add_argument("--json", action="store_true", help="Print the raw results as JSON.")
+    dm.set_defaults(fn=cmd_demo)
     w = sub.add_parser("why", help="Show the tests and runs behind a rule, trap, or gate.")
     w.add_argument("id")
     w.set_defaults(fn=cmd_why)
     args = ap.parse_args(argv)
-    engines.install_signal_handlers()
+    if _sink.get() is None:
+        engines.install_signal_handlers()  # not from MCP tool calls, which run off the main thread
     try:
         return args.fn(args)
     except KeyboardInterrupt:

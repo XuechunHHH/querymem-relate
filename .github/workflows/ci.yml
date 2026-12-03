@@ -14,11 +14,14 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
       # pgserver starts PostgreSQL inside the test process, on a Unix socket. No service container.
-      - run: uv sync --locked --extra postgres
+      - run: uv sync --locked --extra postgres --extra mcp
       - run: uv run pytest -q
       # The committed store must open and answer queries.
       - run: uv run querymem why R-INT-DIV > /dev/null
       - run: uv run querymem why PG-R-ROUND-FLOAT > /dev/null
+      # The one-command demo must end as expected and leave the store unchanged. It runs before eval,
+      # because eval records conversions into the store.
+      - run: uv run querymem demo && git diff --exit-code data/querymem.rl
       # The real workload must run end to end. The numbers are reported, never asserted.
       - run: uv run querymem eval workload/chinook
       - run: uv run querymem eval workload/chinook --from postgres
