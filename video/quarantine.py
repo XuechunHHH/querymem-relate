@@ -162,6 +162,7 @@ class Voiced(Scene):
     writes video/<SCRIPT>.srt, and video/mux.py lays the clips onto the render at those times."""
 
     SCRIPT = ""
+    SRT = ""  # defaults to SCRIPT
 
     def setup(self):
         import sys
@@ -205,7 +206,7 @@ class Voiced(Scene):
             return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
 
         srt = "\n".join(f"{i}\n{ts(a)} --> {ts(b)}\n{t}\n" for i, (_, a, b, t) in enumerate(self.cues, 1))
-        (Path(__file__).parent / f"{self.SCRIPT}.srt").write_text(srt)
+        (Path(__file__).parent / f"{self.SRT or self.SCRIPT}.srt").write_text(srt)
 
 
 class Narrated(Voiced):

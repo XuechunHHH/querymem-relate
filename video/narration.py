@@ -55,7 +55,17 @@ PRESENTATION = {
 
 # Each entry is (caption, speed) or (caption, speed, spoken): spoken is what the voice reads when the
 # caption's spelling would be misread (ILIKE is not "I like").
-SCRIPTS = {"narrated": {k: (v, 1.05) for k, v in LINES.items()}, "presentation": PRESENTATION}
+# The playground segment, recorded live in a browser by video/record_playground.mjs.
+PLAYGROUND = {
+    "p1": ("Try it yourself in the playground. Pick a rule, write a test it must pass, and press Audit the rule.", 1.05),
+    "p2": ("Your test runs on SQLite and DuckDB, right in the browser. They disagree, so QueryMem quarantines the rule.", 1.05,
+           "Your test runs on SQLite and DuckDB, right in the browser. They disagree, so Query Mem quarantines the rule."),
+    "p3": ("Then one traversal in Relate finds every report that used it. Three of four now return wrong rows.", 1.05),
+    "p4": ("Every change Relate stored is listed, as Cypher.", 1.05),
+    "p5": ("It isn't a mock-up. It runs the same graph functions as the command line, on Relate in your browser, and a test checks both give the same result.", 1.05),
+}
+
+SCRIPTS = {"narrated": {k: (v, 1.05) for k, v in LINES.items()}, "presentation": PRESENTATION, "playground": PLAYGROUND}
 VOICE = "am_michael"
 
 

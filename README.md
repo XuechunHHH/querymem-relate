@@ -155,6 +155,17 @@ uv run --with manim manim -qh --media_dir video/media video/quarantine.py Narrat
 uv run --no-project python video/mux.py   # writes Narrated-voiced.mp4
 ```
 
+The presentation cut (Manim story, a live recording of the playground's "Break a rule", and the end card):
+
+```bash
+uv run --no-project --with kokoro-onnx --with soundfile python video/narration.py presentation
+uv run --no-project --with kokoro-onnx --with soundfile python video/narration.py playground
+uv run --with manim manim -qh --media_dir video/media video/presentation.py PresentationMain
+uv run --with manim manim -qh --media_dir video/media video/presentation.py EndCard
+node video/record_playground.mjs        # records the live playground in Chromium
+uv run --no-project python video/assemble.py
+```
+
 ## Browser view
 
 `docs/index.html` runs Relate in the browser (WebAssembly) on the same graph, in three real states: committed, after the counterexample and audit, and after the verified replacement. Every panel is a Cypher query, and the console lets you edit and run the blast-radius query yourself. To open it locally:
