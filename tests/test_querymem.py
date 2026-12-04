@@ -1212,3 +1212,9 @@ def test_type_matcher_reads_declared_types():
     t = learned_trap("T-X", "x", "type:TIMESTAMP", "SELECT MAX(d) FROM r")
     assert "T-X" in convert("SELECT MAX(d) FROM r", SQLITE, "CREATE TABLE r(d TIMESTAMP);", traps=[t]).traps
     assert "T-X" not in convert("SELECT MAX(d) FROM r", SQLITE, "CREATE TABLE r(d TEXT);", traps=[t]).traps
+
+
+def test_group_by_pk_matches_mixed_case_ddl():
+    # Chinook declares [Customer] and [CustomerId]; qualify() lowercases them.
+    setup = "CREATE TABLE [Customer] ([CustomerId] INTEGER NOT NULL, [FirstName] TEXT, CONSTRAINT [PK_Customer] PRIMARY KEY ([CustomerId]));"
+    assert "R-GROUP-BY-PK" in convert("SELECT c.CustomerId, c.FirstName FROM Customer c GROUP BY c.CustomerId", SQLITE, setup).rules
