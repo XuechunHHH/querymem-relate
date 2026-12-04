@@ -106,6 +106,13 @@ The trap is `confirmed` only if the repro mismatches on two runs and the matcher
 uv run --with manim manim -qh --media_dir video/media video/quarantine.py Quarantine
 ```
 
+A narrated version of about 100 seconds, with captions and an `.srt` file, uses a local [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) voice (Apache-2.0). The script is `video/narration.py`:
+
+```bash
+uv run --no-project --with kokoro-onnx --with soundfile python video/narration.py
+uv run --with manim manim -qh --media_dir video/media video/quarantine.py Narrated
+```
+
 ## Browser view
 
 `docs/index.html` runs Relate in the browser (WebAssembly) on the same graph, in three real states: committed, after the counterexample and audit, and after the verified replacement. Every panel is a Cypher query, and the console lets you edit and run the blast-radius query yourself. To open it locally:
