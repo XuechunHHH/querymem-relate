@@ -108,7 +108,8 @@ def _recheck(conn, store: Path, pair: Pair, items: list[dict], rules: list[Rule]
     for path, group in by_workload.items():
         setup = workload.read_fixture(workload.resolve_path(path, store), pair.source)
         ddl = workload.ddl_only(setup, pair.source)
-        with engines.executors(pair.source, pair.target, setup, check_timeout=engines.CHECK_TIMEOUT_S * (len(group) + 1)) as (src, tgt):
+        tsetup = workload.read_target_fixture(workload.resolve_path(path, store), pair.target)
+        with engines.executors(pair.source, pair.target, setup, check_timeout=engines.CHECK_TIMEOUT_S * (len(group) + 1), target_setup=tsetup) as (src, tgt):
             for u in group:
                 conv = convert(u["sql"], pair, ddl, rules=rules, traps=known_traps(conn, pair))
                 d = differential_check(src, tgt, u["sql"], conv.target_sql, order_keys=conv.order_keys, strict=pair.strict_types)

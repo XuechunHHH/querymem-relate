@@ -33,6 +33,7 @@ class Conversion:
     # The last statement is INSERT, UPDATE, DELETE, or MERGE without RETURNING. DuckDB returns a row
     # count for it and the other engines return no rows, so there are no results to compare.
     dml: bool = False
+    from_setup: list[str] = field(default_factory=list)  # trap and gate ids the setup DDL matched
 
 
 def naive(sql: str, pair: Pair) -> str:
@@ -66,14 +67,38 @@ def _mark_declared_types(stmt: exp.Expression, schema: dict, keys: dict | None =
                     col.meta["pk"] = True
 
 
+def _mark_strings(stmt: exp.Expression, schema: dict) -> None:
+    """Mark a double-quoted name that names no column (`meta["string"]`). SQLite reads it as a
+    string literal. A name is a column if any table in the schema has it, or the query defines it
+    (an alias or a CTE column), so this only marks names that cannot be columns."""
+    ctes = {c.alias.lower() for c in stmt.find_all(exp.CTE)}
+    if any(t.name.lower() not in ctes and t.name.lower() not in {k.lower() for k in schema} for t in stmt.find_all(exp.Table)):
+        return  # a table we have no columns for could have this name as a column
+    known = {c.lower() for cols in schema.values() for c in cols}
+    known |= {a.alias.lower() for a in stmt.find_all(exp.Alias)}
+    known |= {c.name.lower() for t in stmt.find_all(exp.TableAlias) for c in t.columns}
+    for col in stmt.find_all(exp.Column):
+        ident = col.this
+        if col.table or not isinstance(ident, exp.Identifier) or not ident.quoted or ident.name.lower() in known:
+            continue
+        select = col.find_ancestor(exp.Select)
+        if schema or (select is not None and not select.args.get("from")):
+            col.meta["string"] = True
+
+
 def _typed(stmt: exp.Expression, schema: dict, dialect: str, keys: dict | None = None) -> exp.Expression:
     """Annotate types in the source dialect. Column types need qualified columns, which need the schema."""
+    for col in stmt.find_all(exp.Column):  # qualify() lowercases names, but a string keeps its case
+        col.meta["raw"] = col.name
     if schema:
         try:
-            stmt = qualify(stmt, schema=schema, dialect=dialect, quote_identifiers=False, expand_stars=False)
+            # Unknown columns stay unqualified instead of failing, so _mark_strings can see them.
+            stmt = qualify(stmt, schema=schema, dialect=dialect, quote_identifiers=False, expand_stars=False,
+                           validate_qualify_columns=False)
             _mark_declared_types(stmt, schema, keys)
         except Exception:  # noqa: BLE001 - an unknown table just means columns stay untyped
             pass
+    _mark_strings(stmt, schema)
     return annotate_types(stmt, schema=schema or None, dialect=dialect)
 
 
@@ -144,6 +169,32 @@ def order_keys(stmt: exp.Expression, schema: dict | None = None, dialect: str | 
     return keys
 
 
+def tie_probe(sql: str, dialect: str) -> tuple[str, int, list[int]] | None:
+    """For a query with a top-level ORDER BY: the same query without LIMIT and with its sort keys
+    as extra output columns, its output width, and the indexes of the sort keys. differential.only_ties
+    uses it to tell rows that tie on the sort keys from rows that really differ. None when the
+    query has no ORDER BY, or has DISTINCT or OFFSET, where extra columns would change the rows."""
+    parsed = parse(sql, dialect)
+    stmt = parsed[-1].copy() if parsed else None
+    if not isinstance(stmt, exp.Select) or not stmt.args.get("order") or stmt.args.get("distinct") or stmt.args.get("offset"):
+        return None
+    if len(parsed) > 1 or any(isinstance(p, exp.Star) for p in stmt.expressions):
+        return None
+    names = [p.alias_or_name for p in stmt.expressions]
+    width, keys = len(names), []
+    for o in stmt.args["order"].expressions:
+        k = o.this
+        if isinstance(k, exp.Literal) and k.is_int and 1 <= int(k.this) <= width:
+            keys.append(int(k.this) - 1)
+        elif isinstance(k, exp.Column) and not k.table and k.name in names:
+            keys.append(names.index(k.name))
+        else:
+            keys.append(len(stmt.expressions))
+            stmt.append("expressions", exp.alias_(k.copy(), f"_qm_key{len(keys)}"))
+    stmt.set("limit", None)
+    return stmt.sql(dialect=dialect), width, keys
+
+
 def convert(sql: str, pair: Pair, setup: str = "", rules: list[Rule] | None = None, traps: list | None = None) -> Conversion:
     """Convert `sql`. `rules` restricts which rewrites apply (seed uses this to test one rule).
     `traps` adds learned traps from the graph to the pair's code traps."""
@@ -164,6 +215,7 @@ def convert(sql: str, pair: Pair, setup: str = "", rules: list[Rule] | None = No
     for trap in all_traps:
         if trap.ddl and any(trap.match(n) for n in ddl_nodes):
             out.traps.append(trap.id)
+    out.from_setup = [*out.gates, *out.traps]
 
     statements = []
     for stmt in parsed:

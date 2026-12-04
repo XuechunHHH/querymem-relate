@@ -1220,6 +1220,43 @@ def test_group_by_pk_matches_mixed_case_ddl():
     assert "R-GROUP-BY-PK" in convert("SELECT c.CustomerId, c.FirstName FROM Customer c GROUP BY c.CustomerId", SQLITE, setup).rules
 
 
+def test_double_quoted_name_becomes_a_string_only_when_no_column_has_it():
+    setup = "CREATE TABLE t(name TEXT, city TEXT);"
+    c = convert('SELECT "city" FROM t WHERE name = "Bo Lee"', SQLITE, setup)
+    assert c.rules == ["R-DQ-STRING"] and "'Bo Lee'" in c.target_sql and "'city'" not in c.target_sql
+    # A table we have no schema for could own the name, so nothing is marked.
+    assert "R-DQ-STRING" not in convert('SELECT "x" FROM u', SQLITE, setup).rules
+
+
+def test_bare_column_next_to_max_and_through_a_join_key():
+    setup = "CREATE TABLE c(id INTEGER PRIMARY KEY, last TEXT); CREATE TABLE o(cid INT, amt INT);"
+    assert convert("SELECT last, MAX(id) FROM c", SQLITE, setup).rules == ["R-BARE-MINMAX"]
+    assert convert("SELECT c.last, COUNT(*) FROM o JOIN c ON o.cid = c.id GROUP BY o.cid", SQLITE, setup).rules == ["R-GROUP-BY-PK"]
+    # grouped by a column that determines nothing: SQLite picks a row at random, so only the gate fires
+    c = convert("SELECT c.last, COUNT(*) FROM o JOIN c ON o.cid = c.id GROUP BY o.amt", SQLITE, setup)
+    assert c.rules == [] and c.gates == ["G-BARE-COLUMN"]
+
+
+def test_ties_under_order_by_are_not_a_mismatch():
+    from querymem_relate.convert import tie_probe
+    from querymem_relate.differential import only_ties
+
+    sql = "SELECT g FROM t GROUP BY g ORDER BY COUNT(*) DESC LIMIT 1"
+    probe, width, keys = tie_probe(sql, "sqlite")
+    assert "LIMIT" not in probe and width == 1 and keys == [1]
+    full = [("a", 2), ("b", 2), ("c", 1)]  # a and b tie on the sort key
+    assert only_ties(full, width, keys, [("b",)]) and not only_ties(full, width, keys, [("c",)])
+    # without LIMIT, every group must be there, in key order
+    assert only_ties(full, width, keys, [("b",), ("a",), ("c",)]) and not only_ties(full, width, keys, [("c",), ("a",), ("b",)])
+    assert tie_probe("SELECT DISTINCT g FROM t ORDER BY g", "sqlite") is None
+
+
+def test_floats_one_ulp_apart_are_equal():
+    # 15-digit rounding splits these two (…538 and …539); a relative difference does not.
+    assert rows_match([(70.94615384615385,)], [(70.94615384615386,)])
+    assert not rows_match([(70.9461538461,)], [(70.9461538462,)])
+
+
 # ---- playground (LLD-11) ------------------------------------------------------------------------
 
 

@@ -90,8 +90,21 @@ def _bare_columns(select: exp.Expression) -> list[exp.Column]:
     if not group:
         return []
     keys = [e for e in group.expressions if isinstance(e, exp.Column)]
-    by_pk = {k.table for k in keys if k.meta.get("pk") and k.table}
     grouped = {(k.table, k.name) for k in keys}
+    # A join or WHERE equality a.x = b.y makes b.y one value per group when a.x is grouped.
+    conds = [j.args.get("on") for j in select.args.get("joins") or []] + [(select.args.get("where") or exp.Where()).this]
+    eqs = [e for c in filter(None, conds) for e in (c.flatten() if isinstance(c, exp.And) else [c]) if isinstance(e, exp.EQ)]
+    eqs = [(e.left, e.right) for e in eqs if isinstance(e.left, exp.Column) and isinstance(e.right, exp.Column)]
+    changed = True
+    while changed:
+        changed = False
+        for a, b in eqs:
+            for x, y in ((a, b), (b, a)):
+                if (x.table, x.name) in grouped and (y.table, y.name) not in grouped:
+                    grouped.add((y.table, y.name))
+                    changed = True
+    pks = {c.table: c.name for c in select.find_all(exp.Column) if c.meta.get("pk") and c.table}
+    by_pk = {t for t, name in pks.items() if (t, name) in grouped}
     aliases = {e.alias for e in select.expressions if isinstance(e, exp.Alias)}
     parts = [*select.expressions, select.args.get("having"), select.args.get("order")]
     out = []
@@ -128,4 +141,64 @@ def bare_group_rule(rule_id: str, source: str, tests: list[Test], ignores: list[
         rewrite,
         tests,
         ignores=ignores,
+    )
+
+
+def _extreme_bare(select: exp.Expression) -> tuple[exp.Expression | None, list[exp.Column]]:
+    """SQLite: when a query has exactly one min() or max(), its bare columns come from the row that
+    has the min or max. Returns that aggregate and the bare columns, or (None, [])."""
+    if not isinstance(select, exp.Select):
+        return None, []
+    aggs = [a for a in select.find_all(exp.AggFunc) if a.find_ancestor(exp.Select) is select]
+    ext = [a for a in aggs if isinstance(a, (exp.Max, exp.Min)) and not a.expressions]
+    if len(ext) != 1:
+        return None, []
+    group = select.args.get("group")
+    grouped = {(k.table, k.name) for k in (group.expressions if group else []) if isinstance(k, exp.Column)}
+    out = []
+    for item in select.expressions:
+        for col in item.find_all(exp.Column):
+            if col.find_ancestor(exp.Select) is not select or col.find_ancestor(exp.AggFunc) is not None:
+                continue
+            if col.find_ancestor(exp.Window) is not None:
+                return None, []
+            if (col.table, col.name) not in grouped:
+                out.append(col)
+    return ext[0], out
+
+
+def extreme_bare_rule(rule_id: str, tests: list[Test], ignores: list[Test]) -> Rule:
+    def rewrite(select: exp.Expression) -> exp.Expression:
+        new = select.copy()
+        agg, cols = _extreme_bare(new)
+        fn = exp.ArgMax if isinstance(agg, exp.Max) else exp.ArgMin
+        for col in cols:
+            wrapped = fn(this=col.copy(), expression=agg.this.copy())
+            if isinstance(col.parent, exp.Select):
+                wrapped = exp.alias_(wrapped, col.name)
+            col.replace(wrapped)
+        return new
+
+    return Rule(
+        rule_id,
+        "With exactly one min() or max() in a query, SQLite takes its other bare columns from the row "
+        "with the min or max. DuckDB rejects bare columns. Use arg_min() or arg_max().",
+        lambda n: bool(_extreme_bare(n)[1]),
+        rewrite,
+        tests,
+        ignores=ignores,
+    )
+
+
+def arbitrary_bare(select: exp.Expression) -> bool:
+    """A grouped SELECT item reads a column outside any aggregate and outside GROUP BY, and neither
+    a primary key nor a single min()/max() fixes which row it comes from. SQLite takes it from an
+    arbitrary row of the group. DuckDB rejects it."""
+    if not isinstance(select, exp.Select) or not select.args.get("group") or _bare_columns(select) or _extreme_bare(select)[1]:
+        return False
+    grouped = {(k.table, k.name) for k in select.args["group"].expressions if isinstance(k, exp.Column)}
+    return any(
+        (c.table, c.name) not in grouped
+        for item in select.expressions for c in item.find_all(exp.Column)
+        if c.find_ancestor(exp.Select) is select and c.find_ancestor(exp.AggFunc, exp.Window) is None
     )

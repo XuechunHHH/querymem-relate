@@ -5,7 +5,9 @@ from __future__ import annotations
 from sqlglot import exp
 
 from querymem_relate.knowledge.base import (
+    arbitrary_bare,
     bare_group_rule,
+    extreme_bare_rule,
     FRACTIONAL_TYPES,
     INT_TYPES,
     Gate,
@@ -16,6 +18,46 @@ from querymem_relate.knowledge.base import (
     is_func,
     is_type,
 )
+
+def _affinity(col: exp.Expression) -> str | None:
+    """SQLite's column affinity from the declared type (https://sqlite.org/datatype3.html, 3.1)."""
+    decl = col.meta.get("declared_type") if isinstance(col, exp.Column) else None
+    if decl is None:
+        return None
+    d = decl.upper()
+    if "INT" in d:
+        return "INTEGER"
+    if any(k in d for k in ("CHAR", "CLOB", "TEXT")):
+        return "TEXT"
+    if "BLOB" in d or not d:
+        return "BLOB"
+    if any(k in d for k in ("REAL", "FLOA", "DOUB")):
+        return "REAL"
+    return "NUMERIC"
+
+
+def _int_literal(n: exp.Expression) -> bool:
+    if isinstance(n, exp.Neg):
+        n = n.this
+    return isinstance(n, exp.Literal) and n.is_int
+
+
+COMPARE = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
+
+
+def _text_vs_number(n: exp.Expression) -> bool:
+    return isinstance(n, COMPARE) and any(
+        _affinity(a) == "TEXT" and _int_literal(b) for a, b in ((n.left, n.right), (n.right, n.left)))
+
+
+def _quote_number(n: exp.Expression) -> exp.Expression:
+    new = n.copy()
+    for side in ("this", "expression"):
+        v = new.args[side]
+        if _int_literal(v):
+            new.set(side, exp.Literal.string(v.sql()))
+    return new
+
 
 RULES = [
     Rule(
@@ -85,11 +127,65 @@ RULES = [
             "SELECT c.id, c.first || ' ' || c.last AS name, SUM(o.amt) AS total FROM c JOIN o ON o.cid = c.id GROUP BY c.id ORDER BY total DESC, c.last",
             "CREATE TABLE c(id INTEGER NOT NULL, first TEXT, last TEXT, PRIMARY KEY (id)); CREATE TABLE o(cid INT, amt INT);"
             " INSERT INTO c VALUES (1,'Ann','Lee'),(2,'Bo','Kim'); INSERT INTO o VALUES (1,5),(1,7),(2,3);",
+        ), Test(
+            # grouped by o.cid, which the join makes equal to the key c.id
+            "SELECT c.last, COUNT(*) FROM o JOIN c ON o.cid = c.id GROUP BY o.cid ORDER BY c.last",
+            "CREATE TABLE c(id INTEGER PRIMARY KEY, last TEXT); CREATE TABLE o(cid INT, amt INT);"
+            " INSERT INTO c VALUES (1,'Lee'),(2,'Kim'); INSERT INTO o VALUES (1,5),(1,7),(2,3);",
         )],
         [
             # every column is grouped or aggregated: already valid in DuckDB
             Test("SELECT c.id, c.last, COUNT(*) FROM c GROUP BY c.id, c.last ORDER BY c.id",
                  "CREATE TABLE c(id INTEGER PRIMARY KEY, last TEXT); INSERT INTO c VALUES (1,'Lee'),(2,'Kim');"),
+        ],
+    ),
+    Rule(
+        "R-DQ-STRING",
+        "SQLite reads a double-quoted name that is not a column as a string literal. DuckDB reads it "
+        "as a column and fails. Write it as a single-quoted string.",
+        lambda n: isinstance(n, exp.Column) and n.meta.get("string", False),
+        lambda n: exp.Literal.string(n.meta.get("raw", n.name)),
+        [
+            Test('SELECT name FROM t WHERE city = "Paris" OR name = "Bo"',
+                 "CREATE TABLE t(name TEXT, city TEXT); INSERT INTO t VALUES ('Ann','Paris'),('Bo','Rome'),('Cy','Oslo');"),
+            Test('SELECT "a" || "b"'),
+        ],
+        ignores=[
+            # "city" is a column, so it stays a column
+            Test('SELECT "city" FROM t ORDER BY "city"', "CREATE TABLE t(city TEXT); INSERT INTO t VALUES ('Oslo'),('Paris');"),
+        ],
+    ),
+    Rule(
+        "R-TEXT-VS-NUMBER",
+        "SQLite compares a TEXT column with a number as text: it turns the number into a string "
+        "('99' > 150 is true). DuckDB rejects VARCHAR compared with INTEGER. Quote the number.",
+        _text_vs_number,
+        _quote_number,
+        [Test("SELECT x FROM t WHERE x > 150 OR x = 7 OR -5 > x",
+              "CREATE TABLE t(x TEXT); INSERT INTO t VALUES ('100'),('150'),('99'),('7'),(' 12'),('-6');")],
+        ignores=[
+            # an INTEGER column compares as a number, and DuckDB already does that
+            Test("SELECT n FROM t WHERE n > 50", "CREATE TABLE t(n INT); INSERT INTO t VALUES (100),(9);"),
+        ],
+    ),
+    Rule(
+        "R-AVG-TEXT",
+        "SQLite avg() and sum() read numbers out of TEXT values. DuckDB has no avg(VARCHAR). Cast to "
+        "DOUBLE, which fails loudly on text that is not a number rather than return a guess.",
+        lambda n: isinstance(n, (exp.Avg, exp.Sum)) and _affinity(n.this) == "TEXT",
+        lambda n: type(n)(this=exp.Cast(this=n.this.copy(), to=exp.DataType.build("DOUBLE"))),
+        [Test("SELECT avg(x), sum(x), avg(x) FILTER (WHERE x > '2') FROM t",
+              "CREATE TABLE t(x TEXT); INSERT INTO t VALUES ('18'),('15.5'),(' 12'),('1e3'),(NULL);")],
+    ),
+    extreme_bare_rule(
+        "R-BARE-MINMAX",
+        [
+            Test("SELECT name, MAX(age) FROM p", "CREATE TABLE p(name TEXT, age INT, g INT); INSERT INTO p VALUES ('Ann',30,1),('Bo',41,1),('Cy',25,2);"),
+            Test("SELECT g, name, MIN(age), COUNT(*) FROM p GROUP BY g ORDER BY g",
+                 "CREATE TABLE p(name TEXT, age INT, g INT); INSERT INTO p VALUES ('Ann',30,1),('Bo',41,1),('Cy',25,2);"),
+        ],
+        [
+            Test("SELECT g, MAX(age) FROM p GROUP BY g ORDER BY g", "CREATE TABLE p(age INT, g INT); INSERT INTO p VALUES (30,1),(41,1),(25,2);"),
         ],
     ),
 ]
@@ -116,6 +212,15 @@ TRAPS = [
 ]
 
 GATES = [
+    Gate(
+        "G-BARE-COLUMN",
+        "SQLite fills a column that is neither grouped nor aggregated from an arbitrary row of each "
+        "group. DuckDB rejects it, and no rewrite can know which row SQLite picks.",
+        "Use any_value(col) if any row's value will do, or add the column to GROUP BY.",
+        arbitrary_bare,
+        [Test("SELECT g, name, COUNT(*) FROM t GROUP BY g",
+              "CREATE TABLE t(g INT, name TEXT); INSERT INTO t VALUES (1,'a'),(1,'b'),(2,'c');")],
+    ),
     Gate(
         "G-AUTOINCREMENT",
         "sqlglot drops AUTOINCREMENT, so DuckDB rejects inserts that omit the id.",
