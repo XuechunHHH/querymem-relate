@@ -66,9 +66,9 @@ def parse_queries(text: str) -> list[Query]:
 
 
 def ddl_only(setup: str, dialect: str) -> str:
-    """The CREATE statements of a fixture. Conversion needs only the column types, and parsing
-    thousands of INSERTs for every query would dominate the run."""
-    return ";\n".join(s.sql(dialect=dialect) for s in parse(setup, dialect) if s.key == "create")
+    """The CREATE and ALTER statements of a fixture. Conversion needs only the column types and
+    primary keys, and parsing thousands of INSERTs for every query would dominate the run."""
+    return ";\n".join(s.sql(dialect=dialect) for s in parse(setup, dialect) if s.key in ("create", "alter"))
 
 
 BUCKETS = (
@@ -90,7 +90,8 @@ def bucket(plain: DiffResult, ours: DiffResult, rules: list[str], traps: list[st
     """A fix is credited to a rule only when a verified rule applied. Otherwise the converter's
     typed conversion (sqlglot with the setup schema) did it. An explanation is a confirmed trap or
     gate that fired. That is a correlation, so the report lists the rows for a person to check.
-    A loud failure is explained only by a gate: a trap predicts different rows, not an error."""
+    A trap predicts different rows, not an error, so it explains a conversion that runs and returns
+    different rows (even if plain transpile had failed), and only a gate explains an error."""
     if plain.verdict == SOURCE_ERROR:
         return "invalid_query"
     if plain.verdict == PASS:
@@ -98,7 +99,7 @@ def bucket(plain: DiffResult, ours: DiffResult, rules: list[str], traps: list[st
     kind = "silent_drift" if plain.verdict == MISMATCH else "loud_failure"
     if ours.verdict == PASS:
         return f"{kind}_fixed_by_rule" if rules else f"{kind}_fixed_by_types"
-    explains = gates if kind == "loud_failure" else traps or gates
+    explains = traps or gates if ours.verdict == MISMATCH else gates
     return f"{kind}_explained" if explains else f"{kind}_unexplained"
 
 

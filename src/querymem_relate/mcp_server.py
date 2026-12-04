@@ -117,15 +117,16 @@ def build(store: str, write: bool = False) -> MCPServer:
         return run(argv)
 
     @server.tool()
-    def learn(trap: str, matcher: str, repro: str, summary: str, query: str = "", source: str = "sqlite") -> dict:
-        """Record a trap for a mismatch no trap explains. matcher is node:<sqlglot class> (node:Mod for %)
-        or func:<NAME> (func:HEX). repro is minimal source SQL where the engines disagree. query is the
+    def learn(trap: str, matcher: str, repro: str, summary: str, query: str = "", source: str = "sqlite",
+              setup_sql: str = "") -> dict:
+        """Record a trap for a mismatch no trap explains. matcher is node:<sqlglot class> (node:Mod for %),
+        func:<NAME> (func:HEX), or type:<declared type> (type:TIMESTAMP, needs setup_sql). repro is minimal source SQL where the engines disagree. query is the
         workload query id it came from, if any. It is confirmed only if the repro mismatches twice and the
         matcher fires on the repro and on the query."""
         argv = ["learn", trap, "--matcher", matcher, "--repro", repro, "--summary", summary, "--from", source]
         if query:
             argv += ["--query", query]
-        return run(argv)
+        return run_with_setup(argv, setup_sql)
 
     return server
 

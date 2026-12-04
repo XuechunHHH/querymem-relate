@@ -774,6 +774,7 @@ def test_bucket_rules():
     assert bucket(T, M, [], [], ["G"]) == "loud_failure_explained"
     # A trap predicts different rows. It does not explain a query DuckDB rejects (LLD-03, LLD-08).
     assert bucket(T, T, [], ["T"], []) == "loud_failure_unexplained"
+    assert bucket(T, M, [], ["T"], []) == "loud_failure_explained"  # it runs now, and the trap predicts the rows
     assert bucket(S, S, [], [], []) == "invalid_query"
 
 
@@ -1175,3 +1176,39 @@ def test_mcp_write_tools_teach_the_memory(learn_store, capsys):
 def test_mcp_write_refuses_the_committed_store(capsys):
     code, out = run(capsys, "mcp", "--write")
     assert code != 0 and out["error"]["code"] == "COMMITTED_STORE"
+
+
+# ---- held-out fixes (LLD-08) --------------------------------------------------------------------
+
+from querymem_relate.convert import convert  # noqa: E402
+
+
+def test_rules_see_rewritten_and_typed_operands():
+    # R-CAST-TRUNC must apply after R-JULIANDAY rewrites its operand (Sakila customer_rental_span).
+    c = convert("SELECT CAST(julianday('2024-01-02 18:00:00') - julianday('2024-01-01') AS INTEGER)", SQLITE)
+    assert c.rules == ["R-JULIANDAY", "R-CAST-TRUNC"]
+    with engines.executors("sqlite", "duckdb") as (src, tgt):
+        assert src("SELECT CAST(julianday('2024-01-02 18:00:00') - julianday('2024-01-01') AS INTEGER)") == tgt(c.target_sql) == [(1,)]
+
+
+def test_group_by_pk_wraps_only_determined_columns():
+    setup = "CREATE TABLE c(id INTEGER PRIMARY KEY, name TEXT, grp INT);"
+    c = convert("SELECT c.id, c.name, COUNT(*) FROM c GROUP BY c.id", SQLITE, setup)
+    assert "R-GROUP-BY-PK" in c.rules and "ANY_VALUE(c.name)" in c.target_sql
+    # SQLite picks the bare column from the MAX row here, which any_value() would not keep.
+    c = convert("SELECT c.grp, c.name, MAX(c.id) FROM c GROUP BY c.grp", SQLITE, setup)
+    assert "R-GROUP-BY-PK" not in c.rules
+
+
+def test_primary_keys_from_alter_table():
+    pg = PAIRS["postgres->duckdb"]
+    setup = "CREATE TABLE c(id INT NOT NULL, name TEXT); ALTER TABLE c ADD CONSTRAINT c_pkey PRIMARY KEY (id);"
+    assert "PG-R-GROUP-BY-PK" in convert("SELECT c.id, c.name FROM c GROUP BY c.id", pg, setup).rules
+
+
+def test_type_matcher_reads_declared_types():
+    from querymem_relate.knowledge.learned import learned_trap
+
+    t = learned_trap("T-X", "x", "type:TIMESTAMP", "SELECT MAX(d) FROM r")
+    assert "T-X" in convert("SELECT MAX(d) FROM r", SQLITE, "CREATE TABLE r(d TIMESTAMP);", traps=[t]).traps
+    assert "T-X" not in convert("SELECT MAX(d) FROM r", SQLITE, "CREATE TABLE r(d TEXT);", traps=[t]).traps

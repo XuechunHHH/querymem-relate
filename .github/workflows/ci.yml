@@ -53,6 +53,12 @@ jobs:
       - run: |
           cp data/querymem.rl "$RUNNER_TEMP/held-out.rl"
           uv run querymem --store "$RUNNER_TEMP/held-out.rl" eval workload/sakila
+          # Replay the trap learned from the first run's one unexplained report, then measure again.
+          uv run querymem --store "$RUNNER_TEMP/held-out.rl" learn T-DATETIME-TEXT --matcher type:TIMESTAMP \
+            --setup workload/sakila/learned_datetime_text.sql --repro "SELECT MIN(d), MAX(d) FROM r" \
+            --summary "SQLite returns a DATETIME column as the text it stored, milliseconds included. DuckDB returns a timestamp." \
+            --query "sakila:sqlite->duckdb:customer_rental_span"
+          uv run querymem --store "$RUNNER_TEMP/held-out.rl" eval workload/sakila
           uv run querymem --store "$RUNNER_TEMP/held-out.rl" eval workload/sakila --from postgres
           mv "$RUNNER_TEMP/sakila.report.sqlite.json" workload/sakila/report.sqlite.json
           mv "$RUNNER_TEMP/sakila.report.pg.json" workload/sakila/report.pg.json

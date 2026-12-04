@@ -5,6 +5,7 @@ from __future__ import annotations
 from sqlglot import exp
 
 from querymem_relate.knowledge.base import (
+    bare_group_rule,
     FRACTIONAL_TYPES,
     INT_TYPES,
     Gate,
@@ -53,8 +54,9 @@ RULES = [
         "R-JULIANDAY",
         "DuckDB has no julianday(). Compute it from the epoch.",
         lambda n: is_func(n, "JULIANDAY") and len(n.expressions) == 1,
-        # Parenthesized: julianday(a) - julianday(b) must not become `... - x + 2440587.5`.
-        lambda n: exp.Paren(this=exp.Add(
+        # A DOUBLE cast keeps it typed for later rules (sqlglot cannot type epoch()), and keeps
+        # julianday(a) - julianday(b) from becoming `... - x + 2440587.5`.
+        lambda n: exp.Cast(to=exp.DataType.build("DOUBLE"), this=exp.Add(
             this=exp.Div(
                 this=exp.Anonymous(this="epoch", expressions=[exp.Cast(this=n.expressions[0].copy(), to=exp.DataType.build("TIMESTAMP"))]),
                 expression=exp.Literal.number("86400.0"),
@@ -74,6 +76,20 @@ RULES = [
         [
             Test("SELECT total(x) FROM t", "CREATE TABLE t(x INTEGER); INSERT INTO t VALUES (2),(3);"),
             Test("SELECT total(x) FROM t", "CREATE TABLE t(x INTEGER);"),
+        ],
+    ),
+    bare_group_rule(
+        "R-GROUP-BY-PK",
+        "SQLite",
+        [Test(
+            "SELECT c.id, c.first || ' ' || c.last AS name, SUM(o.amt) AS total FROM c JOIN o ON o.cid = c.id GROUP BY c.id ORDER BY total DESC, c.last",
+            "CREATE TABLE c(id INTEGER NOT NULL, first TEXT, last TEXT, PRIMARY KEY (id)); CREATE TABLE o(cid INT, amt INT);"
+            " INSERT INTO c VALUES (1,'Ann','Lee'),(2,'Bo','Kim'); INSERT INTO o VALUES (1,5),(1,7),(2,3);",
+        )],
+        [
+            # every column is grouped or aggregated: already valid in DuckDB
+            Test("SELECT c.id, c.last, COUNT(*) FROM c GROUP BY c.id, c.last ORDER BY c.id",
+                 "CREATE TABLE c(id INTEGER PRIMARY KEY, last TEXT); INSERT INTO c VALUES (1,'Lee'),(2,'Kim');"),
         ],
     ),
 ]
