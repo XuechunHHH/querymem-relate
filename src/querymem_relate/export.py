@@ -1,4 +1,4 @@
-"""`querymem export-web`: dump the graph, and the demo's later states, for the browser view (LLD-07).
+"""`querymem export-web`: dump the graph, and the demo's later states, for the website (LLD-07).
 
 Relate WASM cannot open a .rl file, so the page rebuilds the graph in an in-memory database from this
 JSON: nodes grouped by label, relationships grouped by (type, start label, end label). Run results

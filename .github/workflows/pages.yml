@@ -1,4 +1,4 @@
-# Publishes docs/ (the browser view and playground) to GitHub Pages on every push to main.
+# Publishes docs/ (the overview and the playground) to GitHub Pages on every push to main.
 # Skipped while the repo is private, because Pages is not available to it on this plan.
 name: pages
 
