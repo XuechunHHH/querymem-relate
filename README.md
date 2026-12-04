@@ -2,7 +2,7 @@
 
 **Proof-carrying memory for coding agents that migrate SQL.** On 60 real reports, plain `sqlglot.transpile` silently returns wrong rows for 13 and fails on 2. QueryMem fixes 10, explains the other 5, and breaks none. Every fix links to the engine runs that prove it. When a rule turns out wrong, one Cypher traversal finds every report that relied on it.
 
-[![ci](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-102%20passing-brightgreen) ![relate](https://img.shields.io/badge/Relate-1.5%20single%20file-blue) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
+[![ci](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-104%20passing-brightgreen) ![relate](https://img.shields.io/badge/Relate-1.5%20single%20file-blue) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
 **[Demo video (TBD)](#)** · **[Browser view](#browser-view)** · **[For judges](#for-judges)** · **[Use it from an agent](#use-it-from-a-coding-agent)**
 
@@ -93,7 +93,7 @@ python3 -m http.server -d docs 8000   # then open http://localhost:8000
 
 ## Use it from a coding agent
 
-`querymem mcp` is a stdio MCP server, with no listening socket. Its tools are read-only, so an agent cannot change what is trusted:
+`querymem mcp` is a stdio MCP server, with no listening socket. By default its tools are read-only:
 
 | Tool | What it returns |
 |---|---|
@@ -106,6 +106,21 @@ python3 -m http.server -d docs 8000   # then open http://localhost:8000
 uv sync --extra mcp
 claude mcp add querymem -- uv run --extra mcp querymem mcp
 ```
+
+With `--write`, the agent can also teach the memory. It works on its own copy of the store, because `--write` refuses the committed one:
+
+| Tool | What it does |
+|---|---|
+| `learn(trap, matcher, repro, summary, query)` | Records a trap for a mismatch nothing explains. Confirmed only if the engines disagree on the repro twice and the matcher fires on it |
+| `counterexample(rule, sql)` then `audit(rule)` | Adds a test a rule must pass, re-runs all its tests, and quarantines it if one fails |
+| `propose_rule(rule, match, rewrite, replaces)` | Proposes a SQL template rule. Trusted only if it passes every test of the rule it replaces |
+
+```bash
+cp data/querymem.rl work.rl
+claude mcp add querymem-learn -- uv run --extra mcp querymem --store work.rl mcp --write
+```
+
+The agent can propose anything, but only what the engines confirm is trusted. A rejected proposal is recorded with its failing runs.
 
 ## How it uses Relate
 

@@ -1108,3 +1108,33 @@ def test_learned_trap_explains_the_query_on_rerun(learn_store, capsys):
     assert "T-MOD-FRACTION" in json.dumps(out)
     code, out = run(capsys, "--store", s, "eval", str(w))
     assert out["totals"]["silent_drift_unexplained"] == 0 and out["totals"]["silent_drift_explained"] >= 1
+
+
+def test_mcp_write_tools_teach_the_memory(learn_store, capsys):
+    pytest.importorskip("mcp")
+    import asyncio
+
+    from querymem_relate import mcp_server
+
+    assert "learn" not in {t.name for t in asyncio.run(mcp_server.build(str(learn_store[0])).list_tools())}
+    server = mcp_server.build(str(learn_store[0]), write=True)
+
+    async def call(name, args):
+        r = await server.call_tool(name, args)
+        return json.loads(r.content[0].text)
+
+    out = asyncio.run(call("learn", {"trap": "T-MOD-FRACTION", "matcher": "node:Mod", "repro": MOD_REPRO,
+                                     "summary": MOD_SUMMARY, "query": "mini:sqlite->duckdb:mod_frac"}))
+    assert out["status"] == "confirmed" and out["learned_from"]
+    assert asyncio.run(call("counterexample", {"rule": "R-LIKE-ILIKE", "sql": "SELECT 'É' LIKE 'é'"}))["exit_code"] == 0
+    assert asyncio.run(call("audit", {"rule": "R-LIKE-ILIKE"}))["status"] == "quarantined"
+    up = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    fold = lambda v: f"translate({v}, '{up}', '{up.lower()}')"  # noqa: E731
+    out = asyncio.run(call("propose_rule", {"rule": "R-LIKE-ASCII-FOLD", "match": "{x} LIKE {p}",
+                                            "rewrite": f"{fold('{x}')} LIKE {fold('{p}')}", "replaces": "R-LIKE-ILIKE"}))
+    assert out["status"] == "trusted"
+
+
+def test_mcp_write_refuses_the_committed_store(capsys):
+    code, out = run(capsys, "mcp", "--write")
+    assert code != 0 and out["error"]["code"] == "COMMITTED_STORE"
