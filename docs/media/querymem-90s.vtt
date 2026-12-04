@@ -1,0 +1,65 @@
+WEBVTT
+
+1
+00:00:00.000 --> 00:00:03.840
+Every company runs on reports. Sales. Customers. Revenue.
+
+2
+00:00:04.090 --> 00:00:08.122
+Behind every report is a database query, written in SQL.
+
+3
+00:00:08.372 --> 00:00:15.775
+Companies keep moving those queries to faster databases. And now AI agents rewrite them for us. In minutes.
+
+4
+00:00:16.022 --> 00:00:17.238
+Here's the catch.
+
+5
+00:00:17.488 --> 00:00:22.096
+The query still runs. No error. No warning. And it gives a different answer.
+
+6
+00:00:22.346 --> 00:00:29.599
+On a real test database, plain translation returned wrong rows for 13 of 60 reports. Silently.
+
+7
+00:00:29.849 --> 00:00:32.367
+So how do you trust an agent's rewrite?
+
+8
+00:00:32.617 --> 00:00:37.630
+Meet QueryMem: memory for coding agents, stored as a graph in Relate.
+
+9
+00:00:37.880 --> 00:00:48.675
+When QueryMem learns a fix, like rewriting LIKE as ILIKE, it does not just remember it. It proves it: tests that run on both databases, linked to the rule.
+
+10
+00:00:48.925 --> 00:00:52.295
+Every conversion it makes links back to the rules it used.
+
+11
+00:00:52.545 --> 00:00:56.897
+Now one accented letter breaks the rule. QueryMem quarantines it.
+
+12
+00:00:57.147 --> 00:01:02.246
+Which reports relied on it? One graph traversal answers that. Three of four.
+
+13
+00:01:02.496 --> 00:01:10.816
+A fix must pass every test the old rule had, the counterexample included. Then the three reports are checked again, and they match.
+
+14
+00:01:11.066 --> 00:01:15.567
+Across 60 reports: 10 fixed, 5 explained, none broken.
+
+15
+00:01:15.817 --> 00:01:22.281
+Try it in your browser. Pick a query, change one value, run it on both engines. Nothing to install.
+
+16
+00:01:22.517 --> 00:01:26.357
+QueryMem on Relate. Memory your agent can check.

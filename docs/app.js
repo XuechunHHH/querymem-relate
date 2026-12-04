@@ -115,7 +115,7 @@ function load(name) {
     run(`UNWIND $rows AS r MATCH (a:${from} {_k: r[0]}), (b:${to} {_k: r[1]}) CREATE (a)-[:${type}]->(b)`, { rows: pairs });
   }
   const n = run("MATCH (n) RETURN count(n) AS n").rows[0].n, r = run("MATCH ()-[r]->() RETURN count(r) AS n").rows[0].n;
-  $("#loadinfo").textContent = `${n} nodes · ${r} relationships`;
+  if ($("#loadinfo")) $("#loadinfo").textContent = `${n} nodes · ${r} relationships`;
 }
 
 // ---- Results from graph.json (no engine needed) ----
@@ -177,12 +177,14 @@ function renderKnowledge() {
   }));
 }
 
+const STORY = () => !!$("#knowledge");  // the landing page's graph story
+const ASKS = () => !!$("#questions");   // the playground's "Ask the graph"
+
 function select(id) {
   selected = id;
-  if (ask.kinds && [...$("#askid").options].some((o) => o.value === id)) $("#askid").value = id;
-  renderKnowledge();
-  renderDetail();
-  runConsole();
+  if (ASKS() && ask.kinds && [...$("#askid").options].some((o) => o.value === id)) $("#askid").value = id;
+  if (STORY()) { renderKnowledge(); renderDetail(); }
+  if (ASKS()) runConsole();
 }
 
 // ---- Detail panel ----
@@ -354,13 +356,11 @@ function setSnap(name) {
   load(name);
   if (name === "after_replacement") selected = data.demo.replacement;
   else if (!selected || !run(Q.item, { id: selected }).rows.length) selected = data.demo.rule;
-  setAsk(ask.id);
   const i = STATES.indexOf(name);
-  $("#snaptext").textContent = NOTES[name];
-  $("#next").textContent = i < STATES.length - 1 ? "Next step →" : "Back to step 1";
-  renderKnowledge();
-  renderDetail();
-  runConsole();
+  if ($("#snaptext")) $("#snaptext").textContent = NOTES[name];
+  if ($("#next")) $("#next").textContent = i < STATES.length - 1 ? "Next step →" : "Back to step 1";
+  if (STORY()) { renderKnowledge(); renderDetail(); }
+  if (ASKS()) setAsk(ask.id);
 }
 
 function storyCaption(name) {
@@ -375,14 +375,14 @@ function storyCaption(name) {
 }
 
 function stopPlay() {
-  $("#caption").hidden = true;  // Esc, a manual step change, or the end of the story clears it
+  if ($("#caption")) $("#caption").hidden = true;  // Esc, a manual step change, or the end of the story clears it
   if (!playing) return;
   playing.stop = true;
   clearTimeout(playing.timer);
   playing.resolve?.();
   playing = null;
-  $("#play").textContent = "▶ Play the story";
-  $("#play").setAttribute("aria-pressed", "false");
+  $("#play")?.setAttribute("aria-pressed", "false");
+  if ($("#play")) $("#play").textContent = "▶ Play the story";
 }
 
 async function play() {
@@ -421,25 +421,33 @@ async function loadEngine() {
 }
 
 async function startEngine() {
-  $("#detail").innerHTML = `<p class="muted">Loading the Relate WebAssembly engine…</p>`;
+  const status = $("#detail") || $("#answer");
+  status.innerHTML = `<p class="muted">Loading the Relate WebAssembly engine…</p>`;
   try {
     RelateDb = await loadEngine();
   } catch (e) {
-    $("#detail").innerHTML = `<p class="error">Could not load the Relate WebAssembly engine (${esc(e.message)}). The numbers above come from graph.json. The live Cypher views need the engine.</p><button id="retry">Retry</button>`;
-    $("#hero-badge").dataset.state = "error";
-    $("#hero-badge").textContent = "not loaded";
-    $("#hero-sql").closest(".win-line").hidden = true;
-    $("#hero-cols").innerHTML = `<p class="col placeholder">The live comparison needs the Relate engine. The numbers above come from graph.json.</p>`;
+    status.innerHTML = `<p class="error">Could not load the Relate WebAssembly engine (${esc(e.message)}). The live views need it.</p><button id="retry">Retry</button>`;
+    if ($("#hero-badge")) {
+      $("#hero-badge").dataset.state = "error";
+      $("#hero-badge").textContent = "not loaded";
+      $("#hero-sql").closest(".win-line").hidden = true;
+      $("#hero-cols").innerHTML = `<p class="col placeholder">The live comparison needs the Relate engine. The numbers above come from graph.json.</p>`;
+    }
     $("#retry").addEventListener("click", startEngine);
     return;
   }
   document.querySelectorAll(".stepper button, #play, #next, #run").forEach((b) => (b.disabled = false));
   const start = new URLSearchParams(location.search).get("state");
   setSnap(data.snapshots[start] ? start : "committed");
+  const item = new URLSearchParams(location.search).get("item");
+  if (item && STORY()) { select(item); $("#story").scrollIntoView(); }
   import("./play.js").then((m) => m.setup({
     run,
     state: () => snap,
-    select: (id) => { select(id); $("#detail").scrollIntoView({ behavior: "smooth", block: "start" }); },
+    // "See its proof": the proof lives in the story on the landing page.
+    select: (id) => STORY()
+      ? (select(id), $("#detail").scrollIntoView({ behavior: "smooth", block: "start" }))
+      : location.assign(`index.html?state=${snap}&item=${encodeURIComponent(id)}#story`),
   }));
 }
 
@@ -447,21 +455,23 @@ async function main() {
   try {
     data = await (await fetch("graph.json")).json();
   } catch (e) {
-    $("#detail").innerHTML = `<p class="error">Could not load graph.json: ${esc(e.message)}</p>`;
+    ($("#detail") || $("#answer")).innerHTML = `<p class="error">Could not load graph.json: ${esc(e.message)}</p>`;
     return;
   }
-  renderResults();
-  $("#questions").innerHTML = ASK.map((a) => `<button type="button" class="preset" data-q="${esc(a.id)}" aria-pressed="false">${esc(a.label)}</button>`).join("");
-  $("#questions").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => setAsk(b.dataset.q)));
-  $("#askid").addEventListener("change", () => runConsole());
+  if ($("#hero")) renderResults();
+  if (ASKS()) {
+    $("#questions").innerHTML = ASK.map((a) => `<button type="button" class="preset" data-q="${esc(a.id)}" aria-pressed="false">${esc(a.label)}</button>`).join("");
+    $("#questions").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => setAsk(b.dataset.q)));
+    $("#askid").addEventListener("change", () => runConsole());
+    $("#run").addEventListener("click", () => runConsole(true));
+    $("#cypher").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runConsole(true); } });
+  }
   document.querySelectorAll(".stepper button").forEach((b) => b.addEventListener("click", () => { stopPlay(); setSnap(b.dataset.snap); }));
-  $("#next").addEventListener("click", () => { stopPlay(); setSnap(STATES[(STATES.indexOf(snap) + 1) % STATES.length]); });
-  $("#play").addEventListener("click", play);
-  $("#run").addEventListener("click", () => runConsole(true));
-  $("#cypher").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runConsole(true); } });
+  $("#next")?.addEventListener("click", () => { stopPlay(); setSnap(STATES[(STATES.indexOf(snap) + 1) % STATES.length]); });
+  $("#play")?.addEventListener("click", play);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") stopPlay(); });
   let resizeTimer;
-  window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => db && selected && renderDetail(), 150); });
+  window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => db && selected && STORY() && renderDetail(), 150); });
   await startEngine();
 }
 main();

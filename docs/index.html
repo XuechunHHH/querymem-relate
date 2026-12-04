@@ -13,9 +13,9 @@
   <div class="wrap topbar">
     <a class="mark" href="#">querymem <span>on Relate</span></a>
     <nav class="toplinks" aria-label="Sections">
-      <a href="#try">Try it</a>
+      <a href="#video">Video</a>
       <a href="#story">Story</a>
-      <a href="#console">Cypher</a>
+      <a href="play.html">Playground ↗</a>
     </nav>
     <span class="ver">relate-wasm 1.5.0</span>
   </div>
@@ -26,7 +26,7 @@
     <h1 id="hero-h">Same query.<br>Different rows.</h1>
     <p class="sub">QueryMem is memory for coding agents that move report queries to DuckDB. Each rule links to the engine runs that prove it, stored in a Relate graph.</p>
     <p id="hero" class="claim"></p>
-    <p class="actions"><a class="btn primary" href="#try">Try your own query</a> <button id="play" class="btn" aria-pressed="false" disabled>▶ Play the story</button></p>
+    <p class="actions"><a class="btn primary" href="play.html">Try your own query ↗</a> <button id="play" class="btn" aria-pressed="false" disabled>▶ Play the story</button></p>
 
     <div class="win hero-win" id="example">
       <div class="win-bar">
@@ -40,43 +40,27 @@
     <div id="results" class="results"></div>
   </section>
 
-  <section id="try" class="section wrap" aria-labelledby="try-h">
-    <p class="eyebrow">Try it</p>
-    <h2 id="try-h">Run your own query on both engines.</h2>
-    <p class="lede">SQLite, DuckDB, and the QueryMem converter run in this page, on the public Chinook music-store database. Nothing is sent anywhere.</p>
-
-    <div class="win play-win">
-      <div class="win-bar">
-        <span class="win-title">querymem · sqlite → duckdb · wasm · chinook</span>
-        <span id="engine-badge" class="badge" data-state="busy">loading</span>
-      </div>
-      <ol class="trysteps">
-        <li>
-          <h3><span class="n">1</span> Pick an example</h3>
-          <div class="chiprow"><span class="try-label" aria-hidden="true">try:</span><div id="ex-list" class="exlist" role="group" aria-label="Examples"></div></div>
-          <p id="ex-shows" class="shows"></p>
-        </li>
-        <li>
-          <h3><span class="n">2</span> Change the highlighted value</h3>
-          <div class="sqlline"><span class="ps" aria-hidden="true">sqlite&gt;</span> <span id="ex-sql"></span></div>
-          <p id="ex-try" class="muted small"></p>
-          <details id="free"><summary>Or edit the whole query</summary>
-            <textarea id="free-sql" rows="4" spellcheck="false" aria-label="Your SQLite query"></textarea>
-            <p class="muted small">Any SQLite query on Chinook's tables: Artist, Album, Track, Genre, MediaType, Customer, Employee, Invoice, InvoiceLine, Playlist, PlaylistTrack. Ctrl+Enter or Cmd+Enter runs it.</p>
-          </details>
-        </li>
-        <li>
-          <h3><span class="n">3</span> Run it</h3>
-          <p class="runrow"><button id="run-check" class="btn primary" disabled>Run on both engines ▶</button> <span id="engine-status" class="muted small" aria-live="polite"></span></p>
-          <p class="muted small">QueryMem uses the rules trusted in graph state <strong id="play-state"></strong>. Change the state in the story below and run again.</p>
-        </li>
-        <li>
-          <h3><span class="n">4</span> Read the result</h3>
-          <div id="check-out" aria-live="polite"></div>
-        </li>
-      </ol>
+  <section id="video" class="section wrap" aria-labelledby="video-h">
+    <p class="eyebrow">Watch</p>
+    <h2 id="video-h">The whole idea in 90 seconds.</h2>
+    <div class="win video-win">
+      <div class="win-bar"><span class="win-title">querymem · 90 s · captions on</span></div>
+      <video controls preload="metadata" poster="media/querymem-90s.jpg" playsinline>
+        <source src="media/querymem-90s.mp4" type="video/mp4">
+        <track kind="captions" src="media/querymem-90s.vtt" srclang="en" label="English" default>
+      </video>
     </div>
   </section>
+
+  <section class="section wrap cta" aria-labelledby="cta-h">
+    <p class="eyebrow">Try it</p>
+    <h2 id="cta-h">Run your own query on both engines.</h2>
+    <p class="lede">The playground runs SQLite, DuckDB, and QueryMem in your browser. Pick an example, change one value, press Run. Then ask the graph why.</p>
+    <p class="actions"><a class="btn primary" href="play.html">Open the playground ↗</a></p>
+  </section>
+
+
+
 
   <section id="story" class="section wrap" aria-labelledby="story-h">
     <p class="eyebrow">The story</p>
@@ -102,27 +86,7 @@
     </div>
   </section>
 
-  <section id="console" class="section wrap" aria-labelledby="console-h">
-    <p class="eyebrow">Ask the graph</p>
-    <h2 id="console-h">Ask the graph a question.</h2>
-    <p class="lede">Each answer is one Cypher query on the Relate graph in this page, for the graph state selected above. Pick a question; change the rule and the answer updates.</p>
-    <div class="win console-win">
-      <div class="win-bar">
-        <span class="win-title">relate · cypher · querymem.rl</span>
-        <span id="timing" class="win-meta"></span>
-      </div>
-      <div class="ask">
-        <div class="askrow"><span class="n">1</span><span class="asklabel">Question</span><div id="questions" class="presets" role="group" aria-label="Questions"></div></div>
-        <div class="askrow" id="aboutrow"><span class="n">2</span><label class="asklabel" for="askid">About</label><select id="askid"></select></div>
-      </div>
-      <p id="answer" class="answer" aria-live="polite"></p>
-      <div id="out"></div>
-      <details id="showcy" class="showcy"><summary>Show the Cypher, or write your own</summary>
-        <div class="prompt"><span class="ps" aria-hidden="true">querymem&gt;</span><textarea id="cypher" spellcheck="false" rows="8" aria-label="Cypher query"></textarea></div>
-        <div class="row bar-row"><span class="muted small"><code>$rule</code> and <code>$id</code> are the item chosen in 2. Ctrl+Enter or Cmd+Enter runs it.</span><button id="run" class="btn primary" disabled>Run ▶</button></div>
-      </details>
-    </div>
-  </section>
+
 </main>
 
 <footer class="wrap">
