@@ -335,6 +335,13 @@ def cmd_mcp(args) -> int:
     return 0
 
 
+def cmd_export_web(args) -> int:
+    from querymem_relate import export
+
+    counts = export.write(Path(args.out), Path(args.store))
+    return _emit({"out": args.out, "snapshots": counts})
+
+
 def cmd_why(args) -> int:
     try:
         conn = graph.connect(Path(args.store), read_only=True)
@@ -391,6 +398,9 @@ def main(argv: list[str] | None = None) -> int:
     pr.set_defaults(fn=cmd_propose_rule)
     mc = sub.add_parser("mcp", help="Run a stdio MCP server with read-only tools: check, why, impact, results.")
     mc.set_defaults(fn=cmd_mcp)
+    ew = sub.add_parser("export-web", help="Write the graph and the demo's states as JSON for the browser view.")
+    ew.add_argument("--out", default="docs/graph.json")
+    ew.set_defaults(fn=cmd_export_web)
     dm = sub.add_parser("demo", help="Run the whole arc on a temp copy of the store: numbers, quarantine, blast radius, replacement.")
     dm.add_argument("--json", action="store_true", help="Print the raw results as JSON.")
     dm.set_defaults(fn=cmd_demo)

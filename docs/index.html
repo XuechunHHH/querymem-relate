@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QueryMem on Relate: browser view</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>QueryMem on Relate</h1>
+  <p class="pitch">Proof-carrying memory for coding agents that migrate SQL. Every rule, trap, and gate links to the engine runs that prove it. Every conversion links to the rules it used. This page runs <strong>Relate in your browser (WebAssembly)</strong> on the same graph the CLI uses, and every table below is a Cypher query you can edit.</p>
+  <div id="results" class="results"></div>
+</header>
+
+<main>
+  <section class="snapshots" aria-label="Graph state">
+    <span class="label">Graph state</span>
+    <button data-snap="committed" class="active">1. Committed graph</button>
+    <button data-snap="after_audit">2. After counterexample + audit</button>
+    <button data-snap="after_replacement">3. After verified replacement</button>
+    <span id="loadinfo" class="muted"></span>
+  </section>
+  <p id="snapnote" class="snapnote"></p>
+
+  <div class="layout">
+    <nav id="knowledge" aria-label="Knowledge"></nav>
+    <section id="detail" aria-live="polite"><p class="muted">Loading Relate WebAssembly…</p></section>
+  </div>
+
+  <section class="console" aria-label="Cypher console">
+    <h2>Cypher console</h2>
+    <p class="muted">Runs on the in-browser Relate graph for the selected state. Try the blast radius, or anything else.</p>
+    <textarea id="cypher" spellcheck="false" rows="6"></textarea>
+    <div class="row">
+      <label>$rule <input id="ruleparam" value="R-LIKE-ILIKE"></label>
+      <button id="run">Run</button>
+      <span id="timing" class="muted"></span>
+    </div>
+    <div id="out"></div>
+  </section>
+</main>
+
+<footer>
+  Data: <code>data/querymem.rl</code>, exported by <code>querymem export-web</code>. The workload is the public
+  <a href="https://github.com/lerocha/chinook-database">Chinook</a> database. Engine: <code>@relate/relate-wasm@1.5.0</code>.
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

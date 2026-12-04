@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -25,3 +26,29 @@ jobs:
       # The real workload must run end to end. The numbers are reported, never asserted.
       - run: uv run querymem eval workload/chinook
       - run: uv run querymem eval workload/chinook --from postgres
+
+  # The committed store, reports, and browser export are built here, on Linux, so every published
+  # number comes from one place. Run it by hand, download the artifact, and commit its files.
+  build-artifacts:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - run: uv sync --locked --extra postgres --extra mcp
+      - run: uv run querymem seed
+      - run: uv run querymem eval workload/chinook
+      - run: uv run querymem eval workload/chinook --from postgres
+      - run: uv run querymem export-web
+      - run: uv run python assets/make_demo_svg.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: published-artifacts
+          path: |
+            data/querymem.rl
+            workload/chinook/report.sqlite.json
+            workload/chinook/report.pg.json
+            docs/graph.json
+            assets/demo.svg

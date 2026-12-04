@@ -4,7 +4,7 @@
 
 [![ci](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-99%20passing-brightgreen) ![relate](https://img.shields.io/badge/Relate-1.5%20single%20file-blue) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
-**[Demo video (TBD)](#)** · **[Browser view (TBD)](#)** · **[For judges](#for-judges)** · **[Use it from an agent](#use-it-from-a-coding-agent)**
+**[Demo video (TBD)](#)** · **[Browser view](#browser-view)** · **[For judges](#for-judges)** · **[Use it from an agent](#use-it-from-a-coding-agent)**
 
 ![querymem demo: a counterexample quarantines a rule, the blast radius shows 3 broken reports, a verified replacement restores them](assets/demo.svg)
 
@@ -68,6 +68,16 @@ QueryMem runs every converted query on both real engines and compares the rows. 
 4. **`propose-rule R-LIKE-ASCII-FOLD --replaces R-LIKE-ILIKE --match "{x} LIKE {p}" --rewrite "translate({x}, ...) LIKE translate({p}, ...)"`** proposes a SQL template, not code. It is verified on every test of the old rule, the counterexample included. Then it deprecates the old rule and re-checks the 3 reports: `PASS -> MISMATCH -> PASS`.
 
 A wrong proposal, such as plain `{x} ILIKE {p}` again, is rejected and never applied. Nothing here is simulated. The counterexample is a real engine difference, and the conversions are the ones `eval` recorded.
+
+## Browser view
+
+`docs/index.html` runs Relate in the browser (WebAssembly) on the same graph, in three real states: committed, after the counterexample and audit, and after the verified replacement. Every panel is a Cypher query, and the console lets you edit and run the blast-radius query yourself. To open it locally:
+
+```bash
+python3 -m http.server -d docs 8000   # then open http://localhost:8000
+```
+
+`uv run querymem export-web` regenerates `docs/graph.json` from the store.
 
 ## Use it from a coding agent
 
@@ -147,4 +157,4 @@ Trust comes only from `Run` nodes, never from the author:
 
 ## Where the data lives
 
-`data/querymem.rl`, committed to this repo. It holds the seeded knowledge for every pair and the Chinook conversions for both pairs. To rebuild it, run `uv run querymem seed`, then `uv run querymem eval workload/chinook` and `uv run querymem eval workload/chinook --from postgres`. If a local run changed it, `git checkout data/querymem.rl` restores it.
+`data/querymem.rl`, committed to this repo. It is built in CI on Linux (the manual `build-artifacts` job), together with the eval reports, `docs/graph.json`, and `assets/demo.svg`, so every published number comes from one run. It holds the seeded knowledge for every pair and the Chinook conversions for both pairs. To rebuild it, run `uv run querymem seed`, then `uv run querymem eval workload/chinook` and `uv run querymem eval workload/chinook --from postgres`. If a local run changed it, `git checkout data/querymem.rl` restores it.
