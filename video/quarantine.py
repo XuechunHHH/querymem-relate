@@ -156,15 +156,12 @@ class Quarantine(Scene):
         self.wait(2.5)
 
 
-class Narrated(Scene):
-    """The same story at about 90 s, with a narrator (video/narration.py) and captions. Each `line`
-    block plays one sentence and its caption, runs the animations inside it, then waits for the
-    sentence to end. Writes video/quarantine.srt with the real timings.
+class Voiced(Scene):
+    """A scene narrated by video/narration.py's SCRIPT. Each `line(key)` block shows that sentence as a
+    caption, runs the animations inside it, then waits for the sentence's clip to end. tear_down
+    writes video/<SCRIPT>.srt, and video/mux.py lays the clips onto the render at those times."""
 
-        uv run --no-project --with kokoro-onnx --with soundfile python video/narration.py
-        uv run --with manim manim -qh --media_dir video/media video/quarantine.py Narrated
-        uv run --no-project python video/mux.py   # adds the voice at the caption times
-    """
+    SCRIPT = ""
 
     def setup(self):
         import sys
@@ -174,32 +171,29 @@ class Narrated(Scene):
         from pathlib import Path
 
         sys.path.insert(0, str(Path(__file__).parent))
-        from narration import LINES
+        from narration import text
 
-        audio = Path(__file__).parent / "audio"
+        audio = Path(__file__).parent / "audio" / self.SCRIPT
         self.cues = []
         sub = [None]
 
         @contextmanager
         def line(key: str):
-            path = audio / f"{key}.wav"
-            with wave.open(str(path)) as w:
+            with wave.open(str(audio / f"{key}.wav")) as w:
                 dur = w.getnframes() / w.getframerate()
             start = self.renderer.time
-            # ponytail: no add_sound; Manim's mixer dropped clips. video/mux.py places each clip from the SRT.
-            new = Text(textwrap.fill(LINES[key], 72), font=SANS, font_size=24, color=WHITE, line_spacing=0.9).to_edge(DOWN, buff=0.3)
-            if sub[0] is None:
-                self.add(new)
-            else:
+            words = text(self.SCRIPT, key)
+            new = Text(textwrap.fill(words, 72), font=SANS, font_size=24, color=WHITE, line_spacing=0.9).to_edge(DOWN, buff=0.3)
+            if sub[0] is not None:
                 self.remove(sub[0])
-                self.add(new)
-            sub[0] = new
+            self.add(new)
+            sub[0] = self.subtitle = new
             yield
             rest = dur - (self.renderer.time - start)
             if rest > 0:
                 self.wait(rest)
             self.wait(0.25)
-            self.cues.append((start, start + dur, LINES[key]))
+            self.cues.append((key, start, start + dur, words))
 
         self.line = line
 
@@ -210,8 +204,19 @@ class Narrated(Scene):
             ms = int(round(s * 1000))
             return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
 
-        srt = "\n".join(f"{i}\n{ts(a)} --> {ts(b)}\n{t}\n" for i, (a, b, t) in enumerate(self.cues, 1))
-        (Path(__file__).parent / "quarantine.srt").write_text(srt)
+        srt = "\n".join(f"{i}\n{ts(a)} --> {ts(b)}\n{t}\n" for i, (_, a, b, t) in enumerate(self.cues, 1))
+        (Path(__file__).parent / f"{self.SCRIPT}.srt").write_text(srt)
+
+
+class Narrated(Voiced):
+    """The same story at about 100 s, with a narrator and captions.
+
+        uv run --no-project --with kokoro-onnx --with soundfile python video/narration.py
+        uv run --with manim manim -qh --media_dir video/media video/quarantine.py Narrated
+        uv run --no-project python video/mux.py narrated   # adds the voice at the caption times
+    """
+
+    SCRIPT = "narrated"
 
     def construct(self):
         r = demo.run()

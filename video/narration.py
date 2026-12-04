@@ -1,7 +1,8 @@
 """Narration for video/quarantine.py, one sentence per line, in order. Each sentence becomes one audio
 clip and one caption, and the scene waits for it to finish before moving on.
 
-`uv run --with kokoro-onnx --with soundfile python video/narration.py` writes video/audio/<key>.wav with
+`uv run --no-project --with kokoro-onnx --with soundfile python video/narration.py [narrated|presentation]`
+writes video/audio/<script>/<key>.wav with
 Kokoro (Apache-2.0), run locally. The model files go to ~/.cache/querymem-tts on the first run.
 """
 
@@ -28,12 +29,39 @@ LINES = {
     "end": "QueryMem on Relate. Memory your agent can check.",
 }
 
+# The presentation cut (video/presentation.md): a fast plain-language opening, then the graph story.
+PRESENTATION = {
+    "h1": ("Every company runs on reports. Sales. Customers. Revenue.", 1.15),
+    "h2": ("Behind every report is a database query, written in SQL.", 1.15),
+    "h3": ("Companies keep moving those queries to faster databases. And now AI agents rewrite them for us. In minutes.", 1.15),
+    "h4": ("Here's the catch.", 1.0),
+    "h5": ("The query still runs. No error. No warning. And it gives a different answer.", 1.1),
+    "h6": ("On a real test database, plain translation returned wrong rows for 13 of 60 reports. Silently.", 1.1),
+    "h7": ("So how do you trust an agent's rewrite?", 1.0),
+    "t1": ("Meet QueryMem: memory for coding agents, stored as a graph in Relate.", 1.0),
+    "t2": ("When QueryMem learns a fix, like rewriting LIKE as ILIKE, it does not just remember it. It proves it: tests that run on both databases, linked to the rule.", 1.05),
+    "t3": ("Every conversion it makes links back to the rules it used.", 1.05),
+    "t4": ("Now one accented letter breaks the rule. QueryMem quarantines it.", 1.05),
+    "t5": ("Which reports relied on it? One graph traversal answers that. Three of four.", 1.05),
+    "t6": ("A fix must pass every test the old rule had, the counterexample included. Then the three reports are checked again, and they match.", 1.05),
+    "t7": ("Across 60 reports: 10 fixed, 5 explained, none broken.", 1.0),
+    "c1": ("Try it in your browser. Pick a query, change one value, run it on both engines. Nothing to install.", 1.05),
+    "c2": ("QueryMem on Relate. Memory your agent can check.", 0.95),
+}
+
+SCRIPTS = {"narrated": {k: (v, 1.05) for k, v in LINES.items()}, "presentation": PRESENTATION}
 VOICE = "am_michael"
-SPEED = 1.05
+
+
+def text(script: str, key: str) -> str:
+    return SCRIPTS[script][key][0]
 
 
 def main() -> None:
+    import sys
     from pathlib import Path
+
+    script = sys.argv[1] if len(sys.argv) > 1 else "narrated"
 
     import soundfile as sf
     from kokoro_onnx import Kokoro
@@ -47,14 +75,14 @@ def main() -> None:
 
             urllib.request.urlretrieve(f"{base}/{name}", models / name)
     tts = Kokoro(str(models / "kokoro-v1.0.onnx"), str(models / "voices-v1.0.bin"))
-    out = Path(__file__).parent / "audio"
-    out.mkdir(exist_ok=True)
+    out = Path(__file__).parent / "audio" / script
+    out.mkdir(parents=True, exist_ok=True)
     total = 0.0
-    for key, text in LINES.items():
-        samples, rate = tts.create(text, voice=VOICE, speed=SPEED, lang="en-us")
+    for key, (line, speed) in SCRIPTS[script].items():
+        samples, rate = tts.create(line, voice=VOICE, speed=speed, lang="en-us")
         sf.write(out / f"{key}.wav", samples, rate)
         total += len(samples) / rate
-    print(f"wrote {len(LINES)} clips to {out}, {total:.1f} s of speech")
+    print(f"wrote {len(SCRIPTS[script])} clips to {out}, {total:.1f} s of speech", flush=True)
 
 
 if __name__ == "__main__":
