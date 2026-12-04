@@ -51,14 +51,6 @@ class Query:
     sql: str
 
 
-def fixture(workload_dir: Path, pair: Pair) -> Path:
-    """The workload's fixture for the pair's source dialect: `<dir name>.<suffix>.sql`, or the older
-    `chinook.<suffix>.sql` name."""
-    suffix = SUFFIX[pair.source]
-    named = Path(workload_dir) / f"{Path(workload_dir).name}.{suffix}.sql"
-    return named if named.is_file() else Path(workload_dir) / f"chinook.{suffix}.sql"
-
-
 def parse_queries(text: str) -> list[Query]:
     """Split a query file on `-- name:` lines. The SQL is everything up to the next name, without
     comment lines and the trailing semicolon."""

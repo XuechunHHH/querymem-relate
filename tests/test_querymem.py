@@ -1112,8 +1112,7 @@ def learn_store(store, tmp_path, capsys):
 
     path = tmp_path / "l.rl"
     shutil.copy(store[0], path)
-    w = tmp_path / "mini"
-    shutil.copytree(Path(__file__).parent / "workload_mini", w)
+    w = copy_mini(tmp_path / "mini")
     with open(w / "queries.sqlite.sql", "a") as f:
         f.write("\n-- name: mod_frac\n-- intent: remainder of a fraction\nSELECT Milliseconds % 2.5 FROM Track ORDER BY TrackId;\n")
     code, out = run(capsys, "--store", str(path), "eval", str(w))

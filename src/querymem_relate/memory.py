@@ -87,7 +87,7 @@ def learn_trap(
             if not q:
                 raise ValueError(f"no workload query {query_id}")
             source = q[0]
-            ddl = workload.ddl_only(workload.fixture(workload.resolve_path(source["path"], store), pair).read_text(), pair.source)
+            ddl = workload.ddl_only(workload.read_fixture(workload.resolve_path(source["path"], store), pair.source), pair.source)
             if trap_id not in convert(source["sql"], pair, ddl, traps=[trap]).traps:
                 reasons.append(f"the matcher does not fire on {query_id}")
         status = "confirmed" if not reasons else "unconfirmed"
