@@ -46,6 +46,10 @@ jobs:
       - run: uv run querymem seed
       - run: uv run querymem eval workload/chinook
       - run: uv run querymem eval workload/chinook --from postgres
+      # The browser playground installs these two wheels (LLD-11).
+      - run: |
+          rm -rf docs/py && uv build --wheel --out-dir docs/py && rm -f docs/py/.gitignore
+          uv run --with pip python -m pip download "sqlglot==$(uv run python -c 'import sqlglot; print(sqlglot.__version__)')" --no-deps --only-binary=:all: -d docs/py
       - run: uv run querymem export-web
       - run: uv run python assets/make_demo_svg.py
       # Sakila runs on a copy of the new store, so the published graph and demo stay Chinook only.
@@ -72,4 +76,6 @@ jobs:
             workload/sakila/report.sqlite.json
             workload/sakila/report.pg.json
             docs/graph.json
+            docs/play/
+            docs/py/
             assets/demo.svg

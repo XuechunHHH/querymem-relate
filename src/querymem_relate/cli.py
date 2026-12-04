@@ -326,6 +326,46 @@ def cmd_demo(args) -> int:
     return 0 if report["ok"] else 1
 
 
+def cmd_try(args) -> int:
+    """Run a ready-made example on Chinook, three ways: SQLite, plain transpile on DuckDB, QueryMem."""
+    import asyncio
+    import sqlite3
+
+    import duckdb
+
+    from querymem_relate import examples, playground, workload
+
+    if not args.example:
+        return _emit({
+            "examples": [{"id": e["id"], "title": e["title"], "shows": e["shows"], "sql": examples.render(e),
+                          "change": e["value"], "try": e["try"], "run": f"querymem try {e['id']} --value \"{e['value']}\""}
+                         for e in examples.EXAMPLES],
+            "next": "Run one, change --value, or pass your own SQL with --sql. Chinook's tables: Artist, Album, Track, Genre, Customer, Invoice, InvoiceLine, Employee, Playlist.",
+        })
+    ex = examples.find(args.example)
+    if ex is None and args.example != "custom":
+        return _error("UNKNOWN_EXAMPLE", f"No example named {args.example}.", "Run `querymem try` to list them.")
+    sql = args.sql if args.sql else examples.render(ex, args.value)
+    fixture = (workload.PACKAGE_ROOT / "workload" / "chinook" / "chinook.sqlite.sql").read_text()
+    src = sqlite3.connect(":memory:")
+    src.executescript(fixture)
+    tgt = duckdb.connect()
+    for stmt in playground.duckdb_setup(fixture):
+        tgt.execute(stmt)
+    store = graph.connect(Path(args.store), read_only=True)
+    conn = playground.GraphConn(lambda q, p: store.execute(q, p).data())
+
+    async def run_target(q):
+        return [list(r) for r in tgt.execute(q).fetchall()]
+
+    try:
+        out = asyncio.run(playground.check(sql, workload.ddl_only(fixture, "sqlite"), conn, lambda q: src.execute(q).fetchall(), run_target))
+    finally:
+        store.close()
+    out = {"sql": sql, **out, "next": "Change --value and run it again, or `querymem why <id>` for the proof behind a rule or trap."}
+    return _emit(out, 0 if out["verdict"] in ("safe", "rewrite", "warn") else 1)
+
+
 def cmd_mcp(args) -> int:
     try:
         from querymem_relate import mcp_server
@@ -443,6 +483,11 @@ def main(argv: list[str] | None = None) -> int:
     le.add_argument("--from", dest="source", default="sqlite", choices=sorted({p.source for p in PAIRS.values()}))
     le.add_argument("--to", dest="target", default="duckdb", choices=sorted({p.target for p in PAIRS.values()}))
     le.set_defaults(fn=cmd_learn)
+    tr = sub.add_parser("try", help="List ready-made examples on Chinook, or run one three ways: SQLite, plain transpile, QueryMem.")
+    tr.add_argument("example", nargs="?", help="An example id from `querymem try`, or `custom` with --sql.")
+    tr.add_argument("--value", help="Replace the example's one changeable value.")
+    tr.add_argument("--sql", help="Your own SQLite query on the Chinook tables.")
+    tr.set_defaults(fn=cmd_try)
     w = sub.add_parser("why", help="Show the tests and runs behind a rule, trap, or gate.")
     w.add_argument("id")
     w.set_defaults(fn=cmd_why)

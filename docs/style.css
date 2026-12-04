@@ -88,3 +88,48 @@ textarea { width: 100%; background: #0b0f14; color: var(--text); border: 1px sol
 input { background: #0b0f14; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; max-width: 100%; }
 .error { color: var(--bad); font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 footer { color: var(--muted); font-size: 13px; padding: 20px; border-top: 1px solid var(--line); margin-top: 20px; }
+
+/* ---- Try your own query (LLD-11) ---- */
+.try { margin: 28px 0 40px; padding: 20px 24px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.try .lede { margin: 0 0 8px; }
+.trysteps { list-style: none; margin: 0; padding: 0; counter-reset: none; }
+.trysteps > li { padding: 14px 0; border-top: 1px solid var(--line); }
+.trysteps > li:first-child { border-top: 0; }
+.trysteps h3 { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-size: 16px; }
+.trysteps .n { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 13px; font-weight: 700; }
+.exlist { display: flex; flex-wrap: wrap; gap: 8px; }
+.exlist button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.shows { margin: 10px 0 0; max-width: 820px; }
+.sqlline { font-family: var(--mono); font-size: 14px; line-height: 2; padding: 10px 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; overflow-wrap: anywhere; }
+.sqlline code { font-size: 14px; white-space: pre-wrap; }
+.sqlline input { font: inherit; font-weight: 700; color: var(--text); background: #3b2f00; border: 2px solid var(--warn); border-radius: 5px; padding: 1px 6px; margin: 0 2px; min-width: 3ch; }
+#free { margin-top: 10px; }
+#free summary { cursor: pointer; color: var(--link); }
+#free textarea { margin-top: 8px; }
+.runrow { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 0 0 6px; }
+#run-check { font-size: 16px; padding: 10px 20px; }
+.verdict { font-size: 16px; padding: 10px 14px; border-radius: 6px; border-left: 4px solid var(--line); background: var(--bg); margin: 0 0 12px; }
+.verdict strong { text-transform: none; margin-right: 6px; }
+.verdict.good { border-left-color: var(--pass); }
+.verdict.warn { border-left-color: var(--warn); }
+.verdict.bad { border-left-color: var(--bad); }
+.pcols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 860px) { .pcols { grid-template-columns: 1fr; } }
+.pcol { min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.pcol.differs { border-color: var(--bad); }
+.pcol .engine { font-weight: 700; }
+.pcol .how { color: var(--muted); font-size: 13px; }
+.pcol .pcount { font-size: 22px; font-weight: 700; margin: 6px 0 2px; }
+.pcol .same { color: var(--pass); font-size: 13px; }
+.pcol .same::before { content: "✓ "; }
+.pcol .diff { color: var(--bad); font-size: 13px; }
+.pcol .diff::before { content: "✗ "; }
+.pcol table { min-width: 0; margin-top: 6px; }
+.pcol td { padding: 3px 8px 3px 0; font-size: 12px; }
+.used { padding-left: 18px; }
+.used li { margin: 6px 0; }
+.used .kind { color: var(--muted); }
+.sqls { margin-top: 10px; }
+.sqls summary { cursor: pointer; color: var(--link); }
+.sqls pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); padding: 8px 10px; border-radius: 6px; margin: 4px 0 8px; }
+.storyhead { margin: 8px 0 4px; }

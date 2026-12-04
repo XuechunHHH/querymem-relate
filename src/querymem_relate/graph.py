@@ -21,7 +21,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import relate
 
 DEFAULT_STORE = Path("data/querymem.rl")
 LABELS = ("Rule", "Trap", "Gate")
@@ -30,6 +29,8 @@ LABELS = ("Rule", "Trap", "Gate")
 def connect(path: Path = DEFAULT_STORE, *, read_only: bool = False):
     if read_only and not Path(path).exists():
         raise FileNotFoundError(f"{path} not found. Run `querymem seed` first.")
+    import relate  # here, not at the top: the browser playground imports graph's queries without it
+
     return relate.connect(str(path), read_only=read_only) if read_only else relate.connect(str(path))
 
 
