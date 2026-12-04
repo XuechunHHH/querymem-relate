@@ -113,9 +113,11 @@ def order_keys(stmt: exp.Expression, schema: dict | None = None, dialect: str | 
     return keys
 
 
-def convert(sql: str, pair: Pair, setup: str = "", rules: list[Rule] | None = None) -> Conversion:
-    """Convert `sql`. `rules` restricts which rewrites apply (seed uses this to test one rule)."""
+def convert(sql: str, pair: Pair, setup: str = "", rules: list[Rule] | None = None, traps: list | None = None) -> Conversion:
+    """Convert `sql`. `rules` restricts which rewrites apply (seed uses this to test one rule).
+    `traps` adds learned traps from the graph to the pair's code traps."""
     rules = pair.rules if rules is None else rules
+    all_traps = [*pair.traps, *(traps or [])]
     schema = schema_from_setup(setup, pair.source)
     out = Conversion(target_sql="", naive_sql=naive(sql, pair))
     parsed = parse(sql, pair.source)
@@ -127,7 +129,7 @@ def convert(sql: str, pair: Pair, setup: str = "", rules: list[Rule] | None = No
     for gate in pair.gates:
         if any(gate.match(n) for n in ddl_nodes):
             out.gates.append(gate.id)
-    for trap in pair.traps:
+    for trap in all_traps:
         if trap.ddl and any(trap.match(n) for n in ddl_nodes):
             out.traps.append(trap.id)
 
@@ -146,7 +148,7 @@ def convert(sql: str, pair: Pair, setup: str = "", rules: list[Rule] | None = No
                 return node
 
             stmt = stmt.transform(apply)
-        for trap in pair.traps:
+        for trap in all_traps:
             if trap.id not in out.traps and any(trap.match(n) for n in stmt.walk()):
                 out.traps.append(trap.id)
         statements.append(stmt.sql(dialect=pair.target))

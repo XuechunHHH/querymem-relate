@@ -120,11 +120,11 @@ def cmd_check(args) -> int:
             f"The store has no knowledge for {pair.name}.",
             f"Restore the committed store (`git checkout {graph.DEFAULT_STORE}`), or install the engine and run `querymem seed`.",
         )
-    from querymem_relate.memory import trusted_rules
+    from querymem_relate.memory import known_traps, trusted_rules
 
     trusted = trusted_rules(conn, pair)
     try:
-        conv = convert(args.sql, pair, setup, rules=trusted)
+        conv = convert(args.sql, pair, setup, rules=trusted, traps=known_traps(conn, pair))
     except sqlglot.errors.SqlglotError as e:
         conn.close()
         return _error("PARSE_ERROR", str(e).splitlines()[0], f"Pass valid {engines.DISPLAY[pair.source]} SQL.")
@@ -342,6 +342,26 @@ def cmd_export_web(args) -> int:
     return _emit({"out": args.out, "snapshots": counts})
 
 
+def cmd_learn(args) -> int:
+    from querymem_relate import memory
+    from querymem_relate.knowledge.learned import MatcherError
+
+    pair = f"{args.source}->{args.target}"
+    if find_pair(args.source, args.target) is None:
+        return _error("UNKNOWN_PAIR", f"No knowledge for {pair}.", f"Use one of: {', '.join(PAIRS)}.")
+    try:
+        report = memory.learn_trap(Path(args.store), args.trap, pair, args.matcher, args.repro, args.summary, query_id=args.query)
+    except MatcherError as e:
+        return _error("BAD_MATCHER", str(e), "Use node:<sqlglot class>, for example node:Mod, or func:<NAME>.")
+    except ValueError as e:
+        return _error("BAD_PROPOSAL", str(e), "Pick a new trap id, and an existing workload query id if you pass --query.")
+    except engines.EngineError as e:
+        return _error("ENGINE_START_FAILED", str(e), e.fix)
+    if report["status"] == "confirmed":
+        report["next"] = "Run `querymem eval` on the workload again: the query moves from unexplained to explained."
+    return _emit(report, 0 if report["status"] == "confirmed" else 1)
+
+
 def cmd_why(args) -> int:
     try:
         conn = graph.connect(Path(args.store), read_only=True)
@@ -404,6 +424,15 @@ def main(argv: list[str] | None = None) -> int:
     dm = sub.add_parser("demo", help="Run the whole arc on a temp copy of the store: numbers, quarantine, blast radius, replacement.")
     dm.add_argument("--json", action="store_true", help="Print the raw results as JSON.")
     dm.set_defaults(fn=cmd_demo)
+    le = sub.add_parser("learn", help="Verify a trap for a mismatch no trap explains, and record it.")
+    le.add_argument("trap", help="New trap id, for example T-MOD-FRACTION.")
+    le.add_argument("--matcher", required=True, help="node:<sqlglot class> (node:Mod) or func:<NAME> (func:JULIANDAY).")
+    le.add_argument("--repro", required=True, help="Minimal source SQL where the engines disagree.")
+    le.add_argument("--summary", required=True, help="What differs, in one sentence.")
+    le.add_argument("--query", help="The workload query it was learned from, for example chinook:sqlite->duckdb:genre_share_percent.")
+    le.add_argument("--from", dest="source", default="sqlite", choices=sorted({p.source for p in PAIRS.values()}))
+    le.add_argument("--to", dest="target", default="duckdb", choices=sorted({p.target for p in PAIRS.values()}))
+    le.set_defaults(fn=cmd_learn)
     w = sub.add_parser("why", help="Show the tests and runs behind a rule, trap, or gate.")
     w.add_argument("id")
     w.set_defaults(fn=cmd_why)

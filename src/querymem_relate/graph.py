@@ -157,6 +157,23 @@ def proposed_rules(conn, source: str, target: str) -> list[dict]:
     ).data()
 
 
+def learned_traps(conn, source: str, target: str) -> list[dict]:
+    """Traps learned from mismatches, with their matcher spec and repro (LLD-05)."""
+    return conn.execute(
+        "MATCH (s:Dialect {id: $s})<-[:FROM]-(k:Trap {origin: 'learned'})-[:TO]->(t:Dialect {id: $t}) "
+        "OPTIONAL MATCH (x:Test)-[:CHECKS]->(k) "
+        "RETURN k.id AS id, k.summary AS summary, k.status AS status, k.matcher AS matcher, "
+        "collect(x.sql)[0] AS repro ORDER BY id",
+        {"s": source, "t": target},
+    ).data()
+
+
+def learned_from(conn, trap_id: str, conversion_id: str) -> None:
+    conn.execute(
+        "MATCH (k:Trap {id: $k}), (c:Conversion {id: $c}) CREATE (k)-[:LEARNED_FROM]->(c)", {"k": trap_id, "c": conversion_id}
+    )
+
+
 def deprecate(conn, old_id: str, new_id: str) -> None:
     conn.execute("MATCH (o:Rule {id: $o}), (n:Rule {id: $n}) CREATE (o)-[:DEPRECATED_BY]->(n)", {"o": old_id, "n": new_id})
 

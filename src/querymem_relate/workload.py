@@ -33,6 +33,14 @@ class Query:
     sql: str
 
 
+def fixture(workload_dir: Path, pair: Pair) -> Path:
+    """The workload's fixture for the pair's source dialect: `<dir name>.<suffix>.sql`, or the older
+    `chinook.<suffix>.sql` name."""
+    suffix = SUFFIX[pair.source]
+    named = Path(workload_dir) / f"{Path(workload_dir).name}.{suffix}.sql"
+    return named if named.is_file() else Path(workload_dir) / f"chinook.{suffix}.sql"
+
+
 def parse_queries(text: str) -> list[Query]:
     """Split a query file on `-- name:` lines. The SQL is everything up to the next name, without
     comment lines and the trailing semicolon."""
@@ -119,10 +127,11 @@ def run(workload: Path, pair: Pair, store: Path = graph.DEFAULT_STORE, *, record
     ddl = ddl_only(setup, pair.source)
 
     conn = graph.connect(store, read_only=not record)
-    from querymem_relate.memory import trusted_rules  # memory imports this module
+    from querymem_relate.memory import known_traps, trusted_rules  # memory imports this module
 
     status = graph.statuses(conn, pair.source, pair.target)
     trusted = trusted_rules(conn, pair)
+    learned = known_traps(conn, pair)
     at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     versions = engines.engine_versions(pair.source, pair.target)
 
@@ -131,7 +140,7 @@ def run(workload: Path, pair: Pair, store: Path = graph.DEFAULT_STORE, *, record
     budget = engines.CHECK_TIMEOUT_S * (2 * len(queries) + 1)
     with engines.executors(pair.source, pair.target, setup, check_timeout=budget) as (src, tgt):
         for q in queries:
-            conv = convert(q.sql, pair, ddl, rules=trusted)
+            conv = convert(q.sql, pair, ddl, rules=trusted, traps=learned)
             traps = [t for t in conv.traps if status.get(t) == "confirmed"]
             gates = [g for g in conv.gates if status.get(g) == "confirmed"]
             kw = {"order_keys": conv.order_keys, "strict": pair.strict_types}

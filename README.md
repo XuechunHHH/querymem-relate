@@ -2,7 +2,7 @@
 
 **Proof-carrying memory for coding agents that migrate SQL.** On 60 real reports, plain `sqlglot.transpile` silently returns wrong rows for 13 and fails on 2. QueryMem fixes 10, explains the other 5, and breaks none. Every fix links to the engine runs that prove it. When a rule turns out wrong, one Cypher traversal finds every report that relied on it.
 
-[![ci](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-99%20passing-brightgreen) ![relate](https://img.shields.io/badge/Relate-1.5%20single%20file-blue) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
+[![ci](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-102%20passing-brightgreen) ![relate](https://img.shields.io/badge/Relate-1.5%20single%20file-blue) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
 **[Demo video (TBD)](#)** · **[Browser view](#browser-view)** · **[For judges](#for-judges)** · **[Use it from an agent](#use-it-from-a-coding-agent)**
 
@@ -68,6 +68,18 @@ QueryMem runs every converted query on both real engines and compares the rows. 
 4. **`propose-rule R-LIKE-ASCII-FOLD --replaces R-LIKE-ILIKE --match "{x} LIKE {p}" --rewrite "translate({x}, ...) LIKE translate({p}, ...)"`** proposes a SQL template, not code. It is verified on every test of the old rule, the counterexample included. Then it deprecates the old rule and re-checks the 3 reports: `PASS -> MISMATCH -> PASS`.
 
 A wrong proposal, such as plain `{x} ILIKE {p}` again, is rejected and never applied. Nothing here is simulated. The counterexample is a real engine difference, and the conversions are the ones `eval` recorded.
+
+## When nothing explains a mismatch
+
+`eval` puts a report in `silent_drift_unexplained` when the engines disagree and no rule or trap covers it. The agent, or a person, proposes a trap with a minimal repro and a matcher, and `learn` checks it on the engines:
+
+```bash
+uv run querymem learn T-MOD-FRACTION --matcher node:Mod \
+  --repro "SELECT 10 % 3.5, -7.5 % 2" \
+  --summary "SQLite % casts both operands to integers; DuckDB keeps the fraction."
+```
+
+The trap is `confirmed` only if the repro mismatches on two runs and the matcher fires on it. With `--query`, the matcher must also fire on that report, and the trap links to it with `LEARNED_FROM`. On the next `eval` the report moves to `explained`. A proposal that fails a check is kept as `unconfirmed`, with the reasons.
 
 ## Browser view
 

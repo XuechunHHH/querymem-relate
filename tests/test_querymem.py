@@ -1059,3 +1059,52 @@ def test_export_web_has_three_real_states(tmp_path):
     data = json.loads((tmp_path / "graph.json").read_text())
     statuses = {r["id"]: r["status"] for r in data["snapshots"]["after_replacement"]["nodes"]["Rule"]}
     assert (statuses["R-LIKE-ILIKE"], statuses["R-LIKE-ASCII-FOLD"]) == ("deprecated", "trusted")
+
+
+# ---- learned traps (LLD-05 part 2) --------------------------------------------------------------
+
+MOD_REPRO = "SELECT 10 % 3.5, -7.5 % 2"
+MOD_SUMMARY = "SQLite % casts both operands to integers; DuckDB keeps the fraction."
+
+
+@pytest.fixture
+def learn_store(store, tmp_path, capsys):
+    """A seeded store copy with the mini workload plus one query no seed trap explains."""
+    import shutil
+
+    path = tmp_path / "l.rl"
+    shutil.copy(store[0], path)
+    w = tmp_path / "mini"
+    shutil.copytree(Path(__file__).parent / "workload_mini", w)
+    with open(w / "queries.sqlite.sql", "a") as f:
+        f.write("\n-- name: mod_frac\n-- intent: remainder of a fraction\nSELECT Milliseconds % 2.5 FROM Track ORDER BY TrackId;\n")
+    code, out = run(capsys, "--store", str(path), "eval", str(w))
+    assert out["totals"]["silent_drift_unexplained"] == 1
+    return path, w
+
+
+def test_learn_rejects_a_wrong_matcher_or_no_difference(learn_store, capsys):
+    s = str(learn_store[0])
+    code, out = run(capsys, "--store", s, "learn", "T-X1", "--matcher", "func:HEX", "--repro", MOD_REPRO, "--summary", "x")
+    assert out["status"] == "unconfirmed" and "the matcher does not fire on the repro" in out["reasons"]
+    code, out = run(capsys, "--store", s, "learn", "T-X2", "--matcher", "node:Mod", "--repro", "SELECT 10 % 3", "--summary", "x")
+    assert out["status"] == "unconfirmed" and out["runs"] == ["PASS", "PASS"]
+    code, out = run(capsys, "--store", s, "learn", "T-X3", "--matcher", "node:NoSuchNode", "--repro", MOD_REPRO, "--summary", "x")
+    assert code != 0 and out["error"]["code"] == "BAD_MATCHER"
+
+
+def test_learned_trap_explains_the_query_on_rerun(learn_store, capsys):
+    s, w = str(learn_store[0]), learn_store[1]
+    code, out = run(capsys, "--store", s, "learn", "T-MOD-FRACTION", "--matcher", "node:Mod", "--repro", MOD_REPRO,
+                    "--summary", MOD_SUMMARY, "--query", "mini:sqlite->duckdb:mod_frac")
+    assert (out["status"], out["runs"]) == ("confirmed", ["MISMATCH", "MISMATCH"]) and out["learned_from"]
+    conn = graph.connect(learn_store[0], read_only=True)
+    try:
+        lf = conn.execute("MATCH (:Trap {id: 'T-MOD-FRACTION'})-[:LEARNED_FROM]->(c:Conversion) RETURN count(c) AS n").data()
+    finally:
+        conn.close()
+    assert lf[0]["n"] == 1
+    code, out = run(capsys, "--store", s, "check", "SELECT 10 % 3.5")
+    assert "T-MOD-FRACTION" in json.dumps(out)
+    code, out = run(capsys, "--store", s, "eval", str(w))
+    assert out["totals"]["silent_drift_unexplained"] == 0 and out["totals"]["silent_drift_explained"] >= 1
