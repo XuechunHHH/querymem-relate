@@ -272,3 +272,18 @@ footer a { color: var(--ink); }
   .win-line, .bar-row, .prompt, #out { padding-left: 14px; padding-right: 14px; }
   .snapnote, .caption { padding-left: 14px; padding-right: 14px; }
 }
+
+/* ---- Ask the graph ---- */
+.ask { padding: 14px 20px 4px; display: grid; gap: 12px; }
+.askrow { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.askrow[hidden] { display: none; }
+.askrow .n { margin-top: 4px; }
+.asklabel { flex: none; width: 72px; font-weight: 600; padding-top: 5px; }
+.askrow .presets { flex: 1; min-width: 0; }
+.askrow .presets button[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+#askid { font: 13px/1.2 var(--mono); padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--win, #fff); color: var(--ink); max-width: 100%; }
+.answer { margin: 6px 20px 10px; padding: 12px 14px; border-left: 3px solid var(--brand); background: var(--brand-soft); color: var(--ink); font-size: 17px; line-height: 1.5; }
+.answer:empty { display: none; }
+.showcy { border-top: 1px solid var(--line); }
+.showcy > summary { cursor: pointer; padding: 10px 20px; color: var(--brand); font-size: 14px; }
+@media (max-width: 560px) { .asklabel { width: auto; } .answer { margin-left: 14px; margin-right: 14px; } }

@@ -52,7 +52,48 @@ OPTIONAL MATCH (new)-[:USED]->(r:Rule)
 RETURN q.name AS query, old.verdict AS before, new.verdict AS after, collect(r.id) AS rules_used
 ORDER BY query, after`,
 };
-const PRESETS = [["Blast radius", "impact"], ["Proof chain for $rule", "proof"], ["Every revised conversion", "revisions"]];
+// "Ask the graph": plain questions, each one Cypher query, answered in a sentence.
+Q.proofs = `MATCH (t:Test)-[:CHECKS]->(k {id: $id})
+OPTIONAL MATCH (r:Run)-[:OF]->(t)
+WITH t, k, collect(r.kind + ': ' + r.verdict) AS rs
+RETURN t.sql AS test, t.origin AS origin,
+       reduce(s = '', x IN rs | s + CASE WHEN s = '' THEN '' ELSE ', ' END + x) AS runs, k.status AS status
+ORDER BY test`;
+Q.inuse = `MATCH (c:Conversion {status: 'current'})-[:USED]->(r:Rule)
+MATCH (c)-[:CONVERTS]->(q:Query)
+RETURN r.id AS rule, r.status AS status, count(q) AS reports, collect(q.name) AS which
+ORDER BY reports DESC, rule`;
+Q.contents = `MATCH (n)
+RETURN labels(n)[0] AS label, count(*) AS nodes
+ORDER BY nodes DESC`;
+const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+const ASK = [
+  { id: "blast", label: "Which reports break if this rule is wrong?", kinds: ["Rule"], q: "impact",
+    say: (rows, id) => {
+      if (!rows.length) return `No report was converted with ${id}.`;
+      const changed = rows.filter((r) => new Set(r.history).size > 1).length;
+      const wrong = rows.filter((r) => last(r.history) !== "PASS").length;
+      return `${plural(rows.length, "report")} ${rows.length === 1 ? "was" : "were"} converted with ${id}. ` +
+        (wrong ? `${wrong} of them return wrong rows now.` : changed ? `${changed} broke when it was quarantined and match again now.` : "All of them still return the same rows as SQLite.");
+    } },
+  { id: "proof", label: "What proves this rule or trap?", kinds: ["Rule", "Trap", "Gate"], q: "proofs",
+    say: (rows, id) => {
+      if (!rows.length) return `${id} has no tests in this state.`;
+      const failing = rows.filter((r) => r.runs.includes("MISMATCH") && r.origin === "counterexample").length;
+      return `${id} is ${rows[0].status}. ${plural(rows.length, "test")} back it, each run on both engines.` + (failing ? ` ${failing} of them is a counterexample it fails.` : "");
+    } },
+  { id: "fired", label: "Where did this trap fire?", kinds: ["Trap", "Gate"], q: "hits",
+    say: (rows, id) => rows.length
+      ? `${id} fired on ${plural(rows.length, "report")}. ` + ((n) => n
+          ? `${n} of them return different rows.`
+          : "All of them match on this data; the trap warns that other data could differ.")(rows.filter((r) => r.verdict !== "PASS").length)
+      : `${id} did not fire on any report.` },
+  { id: "inuse", label: "Which rules are the reports using?", kinds: null, q: "inuse",
+    say: (rows) => `${plural(rows.length, "rule")} ${rows.length === 1 ? "is" : "are"} in use, across ${rows.reduce((a, r) => a + r.reports, 0)} report conversions.` },
+  { id: "contents", label: "What is in the graph?", kinds: null, q: "contents",
+    say: (rows) => `${rows.reduce((a, r) => a + r.nodes, 0)} nodes: ${rows.slice(0, 4).map((r) => `${r.nodes} ${r.label}`).join(", ")}, and more. Every test, run, and conversion is a node you can query.` },
+];
+let ask = ASK[0];
 
 let data, RelateDb, db, snap = "committed", selected = null, playing = null;
 const openGroups = new Set();
@@ -138,7 +179,7 @@ function renderKnowledge() {
 
 function select(id) {
   selected = id;
-  $("#ruleparam").value = id;
+  if (ask.kinds && [...$("#askid").options].some((o) => o.value === id)) $("#askid").value = id;
   renderKnowledge();
   renderDetail();
   runConsole();
@@ -267,18 +308,34 @@ function cell(v) {
   return VERDICTS.has(v) ? chip(v, "v-" + v) : esc(v);
 }
 
-function runConsole() {
+function runConsole(custom = false) {
   const t0 = performance.now();
   try {
-    const p = $("#ruleparam").value;
+    const p = $("#askid").value;
     const env = run($("#cypher").value, { rule: p, id: p });
+    $("#answer").textContent = custom ? `Your query returned ${plural(env.rows.length, "row")}.` : ask.say(env.rows, p);
     const cols = env.columns;
     $("#out").innerHTML = wrap(`<table><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr>${env.rows.map((r) => `<tr>${cols.map((c) => `<td class="mono">${cell(r[c])}</td>`).join("")}</tr>`).join("")}</table>`);
     $("#timing").textContent = `${env.rows.length} ${env.rows.length === 1 ? "row" : "rows"} · ${(performance.now() - t0).toFixed(1)} ms`;
   } catch (e) {
     $("#out").innerHTML = `<p class="error">${esc(e.message)}</p>`;
+    $("#answer").textContent = "The query did not run. The error is below.";
     $("#timing").textContent = "";
   }
+}
+
+function setAsk(qid, keep = true) {
+  ask = ASK.find((a) => a.id === qid) || ask;
+  document.querySelectorAll("#questions button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.q === ask.id)));
+  $("#aboutrow").hidden = !ask.kinds;
+  if (ask.kinds) {
+    const items = run(Q.knowledge).rows.filter((r) => ask.kinds.includes(r.kind));
+    const prev = keep ? $("#askid").value : "";
+    const want = [prev, selected].find((v) => items.some((r) => r.id === v)) || items[0]?.id;
+    $("#askid").innerHTML = items.map((r) => `<option value="${esc(r.id)}"${r.id === want ? " selected" : ""}>${esc(r.id)} (${esc(r.kind.toLowerCase())}, ${esc(r.status)})</option>`).join("");
+  }
+  $("#cypher").value = Q[ask.q];
+  runConsole();
 }
 
 // ---- States ----
@@ -297,7 +354,7 @@ function setSnap(name) {
   load(name);
   if (name === "after_replacement") selected = data.demo.replacement;
   else if (!selected || !run(Q.item, { id: selected }).rows.length) selected = data.demo.rule;
-  $("#ruleparam").value = selected;
+  setAsk(ask.id);
   const i = STATES.indexOf(name);
   $("#snaptext").textContent = NOTES[name];
   $("#next").textContent = i < STATES.length - 1 ? "Next step →" : "Back to step 1";
@@ -394,14 +451,14 @@ async function main() {
     return;
   }
   renderResults();
-  $("#cypher").value = Q.impact;
-  $("#presets").innerHTML = PRESETS.map(([label, key]) => `<button type="button" class="preset" data-q="${esc(key)}">${esc(label)}</button>`).join("");
-  $("#presets").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { $("#cypher").value = Q[b.dataset.q]; runConsole(); }));
+  $("#questions").innerHTML = ASK.map((a) => `<button type="button" class="preset" data-q="${esc(a.id)}" aria-pressed="false">${esc(a.label)}</button>`).join("");
+  $("#questions").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => setAsk(b.dataset.q)));
+  $("#askid").addEventListener("change", () => runConsole());
   document.querySelectorAll(".stepper button").forEach((b) => b.addEventListener("click", () => { stopPlay(); setSnap(b.dataset.snap); }));
   $("#next").addEventListener("click", () => { stopPlay(); setSnap(STATES[(STATES.indexOf(snap) + 1) % STATES.length]); });
   $("#play").addEventListener("click", play);
-  $("#run").addEventListener("click", runConsole);
-  $("#cypher").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runConsole(); } });
+  $("#run").addEventListener("click", () => runConsole(true));
+  $("#cypher").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runConsole(true); } });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") stopPlay(); });
   let resizeTimer;
   window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => db && selected && renderDetail(), 150); });
