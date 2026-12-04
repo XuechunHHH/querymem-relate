@@ -1,18 +1,18 @@
 {
   "pair": "postgres->duckdb",
   "workload": "sakila",
-  "headline": "30 queries on postgres->duckdb. Plain transpile: 4 run but return different rows, 3 fail. QueryMem fixes 0 with verified rules and 2 by typed conversion, explains 2 with a confirmed trap or gate, leaves 3 unexplained, and breaks 1.",
+  "headline": "30 queries on postgres->duckdb. Plain transpile: 4 run but return different rows, 3 fail. QueryMem fixes 3 with verified rules and 2 by typed conversion, explains 2 with a confirmed trap or gate, leaves 0 unexplained, and breaks 0.",
   "totals": {
-    "correct": 22,
+    "correct": 23,
     "silent_drift_fixed_by_rule": 0,
     "silent_drift_fixed_by_types": 2,
     "silent_drift_explained": 2,
     "silent_drift_unexplained": 0,
-    "loud_failure_fixed_by_rule": 0,
+    "loud_failure_fixed_by_rule": 3,
     "loud_failure_fixed_by_types": 0,
     "loud_failure_explained": 0,
-    "loud_failure_unexplained": 3,
-    "broken_by_querymem": 1,
+    "loud_failure_unexplained": 0,
+    "broken_by_querymem": 0,
     "invalid_query": 0
   },
   "queries": [
@@ -33,16 +33,18 @@
     {
       "name": "top_customers_by_payments",
       "intent": "the ten customers who paid the most",
-      "bucket": "loud_failure_unexplained",
+      "bucket": "loud_failure_fixed_by_rule",
       "plain": "TARGET_ERROR",
-      "querymem": "TARGET_ERROR",
-      "rules": [],
+      "querymem": "PASS",
+      "rules": [
+        "PG-R-GROUP-BY-PK"
+      ],
       "traps": [
         "PG-T-CHAR-PADDING"
       ],
       "gates": [],
       "plain_sql": "SELECT c.customer_id, c.first_name || ' ' || c.last_name AS name, SUM(p.amount) AS total FROM customer AS c JOIN payment AS p ON p.customer_id = c.customer_id GROUP BY c.customer_id ORDER BY total DESC NULLS FIRST, c.customer_id LIMIT 10",
-      "target_sql": "SELECT c.customer_id AS customer_id, c.first_name || ' ' || c.last_name AS name, SUM(p.amount) AS total FROM customer AS c JOIN payment AS p ON p.customer_id = c.customer_id GROUP BY c.customer_id ORDER BY total DESC NULLS FIRST, customer_id LIMIT 10",
+      "target_sql": "SELECT c.customer_id AS customer_id, ANY_VALUE(c.first_name) || ' ' || ANY_VALUE(c.last_name) AS name, SUM(p.amount) AS total FROM customer AS c JOIN payment AS p ON p.customer_id = c.customer_id GROUP BY c.customer_id ORDER BY total DESC NULLS FIRST, customer_id LIMIT 10",
       "plain_error": "Binder Error: column \"first_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
     },
     {
@@ -63,16 +65,18 @@
     {
       "name": "late_returns_by_customer",
       "intent": "the ten customers with the most rentals kept longer than the film's rental duration",
-      "bucket": "loud_failure_unexplained",
+      "bucket": "loud_failure_fixed_by_rule",
       "plain": "TARGET_ERROR",
-      "querymem": "TARGET_ERROR",
-      "rules": [],
+      "querymem": "PASS",
+      "rules": [
+        "PG-R-GROUP-BY-PK"
+      ],
       "traps": [
         "PG-T-CHAR-PADDING"
       ],
       "gates": [],
       "plain_sql": "SELECT c.customer_id, c.first_name || ' ' || c.last_name AS name, COUNT(*) AS late_rentals FROM rental AS r JOIN inventory AS i ON i.inventory_id = r.inventory_id JOIN film AS f ON f.film_id = i.film_id JOIN customer AS c ON c.customer_id = r.customer_id WHERE r.return_date - r.rental_date > f.rental_duration * INTERVAL '1' DAY GROUP BY c.customer_id ORDER BY late_rentals DESC NULLS FIRST, c.customer_id LIMIT 10",
-      "target_sql": "SELECT c.customer_id AS customer_id, c.first_name || ' ' || c.last_name AS name, COUNT(*) AS late_rentals FROM rental AS r JOIN inventory AS i ON i.inventory_id = r.inventory_id JOIN film AS f ON f.film_id = i.film_id JOIN customer AS c ON c.customer_id = r.customer_id WHERE r.return_date - r.rental_date > f.rental_duration * INTERVAL '1' DAY GROUP BY c.customer_id ORDER BY late_rentals DESC NULLS FIRST, customer_id LIMIT 10",
+      "target_sql": "SELECT c.customer_id AS customer_id, ANY_VALUE(c.first_name) || ' ' || ANY_VALUE(c.last_name) AS name, COUNT(*) AS late_rentals FROM rental AS r JOIN inventory AS i ON i.inventory_id = r.inventory_id JOIN film AS f ON f.film_id = i.film_id JOIN customer AS c ON c.customer_id = r.customer_id WHERE r.return_date - r.rental_date > f.rental_duration * INTERVAL '1' DAY GROUP BY c.customer_id ORDER BY late_rentals DESC NULLS FIRST, customer_id LIMIT 10",
       "plain_error": "Binder Error: column \"first_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
     },
     {
@@ -224,17 +228,19 @@
     {
       "name": "actor_film_titles",
       "intent": "comma-separated film titles for the first five actors, titles in order",
-      "bucket": "loud_failure_unexplained",
+      "bucket": "loud_failure_fixed_by_rule",
       "plain": "TARGET_ERROR",
-      "querymem": "TARGET_ERROR",
-      "rules": [],
+      "querymem": "PASS",
+      "rules": [
+        "PG-R-GROUP-BY-PK"
+      ],
       "traps": [
         "PG-T-CHAR-PADDING",
         "PG-T-COLLATION"
       ],
       "gates": [],
       "plain_sql": "SELECT a.actor_id, a.first_name || ' ' || a.last_name AS actor, LISTAGG(f.title, ', ' ORDER BY f.title) AS films FROM actor AS a JOIN film_actor AS fa ON fa.actor_id = a.actor_id JOIN film AS f ON f.film_id = fa.film_id WHERE a.actor_id <= 5 GROUP BY a.actor_id ORDER BY a.actor_id",
-      "target_sql": "SELECT a.actor_id AS actor_id, a.first_name || ' ' || a.last_name AS actor, LISTAGG(f.title, ', ' ORDER BY f.title) AS films FROM actor AS a JOIN film_actor AS fa ON fa.actor_id = a.actor_id JOIN film AS f ON f.film_id = fa.film_id WHERE a.actor_id <= 5 GROUP BY a.actor_id ORDER BY actor_id",
+      "target_sql": "SELECT a.actor_id AS actor_id, ANY_VALUE(a.first_name) || ' ' || ANY_VALUE(a.last_name) AS actor, LISTAGG(f.title, ', ' ORDER BY f.title) AS films FROM actor AS a JOIN film_actor AS fa ON fa.actor_id = a.actor_id JOIN film AS f ON f.film_id = fa.film_id WHERE a.actor_id <= 5 GROUP BY a.actor_id ORDER BY actor_id",
       "plain_error": "Binder Error: column \"first_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
     },
     {
@@ -282,9 +288,9 @@
     {
       "name": "avg_rental_days_by_category",
       "intent": "average days a rental is kept, per category, rounded to 2 places",
-      "bucket": "broken_by_querymem",
+      "bucket": "correct",
       "plain": "PASS",
-      "querymem": "MISMATCH",
+      "querymem": "PASS",
       "rules": [],
       "traps": [
         "PG-T-CHAR-PADDING",
@@ -292,7 +298,7 @@
       ],
       "gates": [],
       "plain_sql": "SELECT c.name, ROUND(AVG(EXTRACT(EPOCH FROM r.return_date - r.rental_date) / 86400), 2) AS avg_days FROM rental AS r JOIN inventory AS i ON i.inventory_id = r.inventory_id JOIN film_category AS fc ON fc.film_id = i.film_id JOIN category AS c ON c.category_id = fc.category_id WHERE r.return_date IS NOT NULL GROUP BY c.name ORDER BY c.name",
-      "target_sql": "SELECT c.name AS name, ROUND(AVG(CAST(TRUNC(EXTRACT(EPOCH FROM r.return_date - r.rental_date) / 86400) AS BIGINT)), 2) AS avg_days FROM rental AS r JOIN inventory AS i ON i.inventory_id = r.inventory_id JOIN film_category AS fc ON fc.film_id = i.film_id JOIN category AS c ON c.category_id = fc.category_id WHERE r.return_date IS NOT NULL GROUP BY c.name ORDER BY name"
+      "target_sql": "SELECT c.name AS name, ROUND(AVG(EXTRACT(EPOCH FROM r.return_date - r.rental_date) / 86400), 2) AS avg_days FROM rental AS r JOIN inventory AS i ON i.inventory_id = r.inventory_id JOIN film_category AS fc ON fc.film_id = i.film_id JOIN category AS c ON c.category_id = fc.category_id WHERE r.return_date IS NOT NULL GROUP BY c.name ORDER BY name"
     },
     {
       "name": "customer_rental_span",

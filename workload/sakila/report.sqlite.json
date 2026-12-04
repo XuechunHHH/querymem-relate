@@ -1,17 +1,17 @@
 {
   "pair": "sqlite->duckdb",
   "workload": "sakila",
-  "headline": "30 queries on sqlite->duckdb. Plain transpile: 4 run but return different rows, 5 fail. QueryMem fixes 4 with verified rules and 1 by typed conversion, explains 0 with a confirmed trap or gate, leaves 4 unexplained, and breaks 0.",
+  "headline": "30 queries on sqlite->duckdb. Plain transpile: 4 run but return different rows, 5 fail. QueryMem fixes 7 with verified rules and 1 by typed conversion, explains 1 with a confirmed trap or gate, leaves 0 unexplained, and breaks 0.",
   "totals": {
     "correct": 21,
     "silent_drift_fixed_by_rule": 3,
     "silent_drift_fixed_by_types": 1,
     "silent_drift_explained": 0,
     "silent_drift_unexplained": 0,
-    "loud_failure_fixed_by_rule": 1,
+    "loud_failure_fixed_by_rule": 4,
     "loud_failure_fixed_by_types": 0,
-    "loud_failure_explained": 0,
-    "loud_failure_unexplained": 4,
+    "loud_failure_explained": 1,
+    "loud_failure_unexplained": 0,
     "broken_by_querymem": 0,
     "invalid_query": 0
   },
@@ -23,7 +23,9 @@
       "plain": "PASS",
       "querymem": "PASS",
       "rules": [],
-      "traps": [],
+      "traps": [
+        "T-DATETIME-TEXT"
+      ],
       "gates": [],
       "plain_sql": "SELECT STRFTIME(CAST(rental_date AS TIMESTAMP), '%Y-%m') AS month, COUNT(*) AS rentals FROM rental GROUP BY month ORDER BY month NULLS FIRST",
       "target_sql": "SELECT STRFTIME(rental.rental_date, '%Y-%m') AS month, COUNT(*) AS rentals FROM rental AS rental GROUP BY STRFTIME(rental.rental_date, '%Y-%m') ORDER BY month NULLS FIRST"
@@ -31,14 +33,16 @@
     {
       "name": "top_customers_by_payments",
       "intent": "the ten customers who paid the most",
-      "bucket": "loud_failure_unexplained",
+      "bucket": "loud_failure_fixed_by_rule",
       "plain": "TARGET_ERROR",
-      "querymem": "TARGET_ERROR",
-      "rules": [],
+      "querymem": "PASS",
+      "rules": [
+        "R-GROUP-BY-PK"
+      ],
       "traps": [],
       "gates": [],
       "plain_sql": "SELECT c.customer_id, c.first_name || ' ' || c.last_name AS name, SUM(p.amount) AS total FROM customer AS c JOIN payment AS p ON p.customer_id = c.customer_id GROUP BY c.customer_id ORDER BY total DESC, c.customer_id NULLS FIRST LIMIT 10",
-      "target_sql": "SELECT c.customer_id AS customer_id, c.first_name || ' ' || c.last_name AS name, SUM(p.amount) AS total FROM customer AS c JOIN payment AS p ON p.customer_id = c.customer_id GROUP BY c.customer_id ORDER BY total DESC, customer_id NULLS FIRST LIMIT 10",
+      "target_sql": "SELECT c.customer_id AS customer_id, ANY_VALUE(c.first_name) || ' ' || ANY_VALUE(c.last_name) AS name, SUM(p.amount) AS total FROM customer AS c JOIN payment AS p ON p.customer_id = c.customer_id GROUP BY c.customer_id ORDER BY total DESC, customer_id NULLS FIRST LIMIT 10",
       "plain_error": "Binder Error: column \"first_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
     },
     {
@@ -56,16 +60,19 @@
     {
       "name": "late_returns_by_customer",
       "intent": "the ten customers with the most rentals kept longer than the film's rental duration",
-      "bucket": "loud_failure_unexplained",
+      "bucket": "loud_failure_fixed_by_rule",
       "plain": "TARGET_ERROR",
-      "querymem": "TARGET_ERROR",
+      "querymem": "PASS",
       "rules": [
-        "R-JULIANDAY"
+        "R-JULIANDAY",
+        "R-GROUP-BY-PK"
       ],
-      "traps": [],
+      "traps": [
+        "T-DATETIME-TEXT"
+      ],
       "gates": [],
       "plain_sql": "SELECT c.customer_id, c.first_name || ' ' || c.last_name AS name, COUNT(*) AS late_rentals FROM rental AS r JOIN inventory AS i ON i.inventory_id = r.inventory_id JOIN film AS f ON f.film_id = i.film_id JOIN customer AS c ON c.customer_id = r.customer_id WHERE JULIANDAY(r.return_date) - JULIANDAY(r.rental_date) > f.rental_duration GROUP BY c.customer_id ORDER BY late_rentals DESC, c.customer_id NULLS FIRST LIMIT 10",
-      "target_sql": "SELECT c.customer_id AS customer_id, c.first_name || ' ' || c.last_name AS name, COUNT(*) AS late_rentals FROM rental AS r JOIN inventory AS i ON i.inventory_id = r.inventory_id JOIN film AS f ON f.film_id = i.film_id JOIN customer AS c ON c.customer_id = r.customer_id WHERE (EPOCH(CAST(r.return_date AS TIMESTAMP)) / 86400.0 + 2440587.5) - (EPOCH(CAST(r.rental_date AS TIMESTAMP)) / 86400.0 + 2440587.5) > f.rental_duration GROUP BY c.customer_id ORDER BY late_rentals DESC, customer_id NULLS FIRST LIMIT 10",
+      "target_sql": "SELECT c.customer_id AS customer_id, ANY_VALUE(c.first_name) || ' ' || ANY_VALUE(c.last_name) AS name, COUNT(*) AS late_rentals FROM rental AS r JOIN inventory AS i ON i.inventory_id = r.inventory_id JOIN film AS f ON f.film_id = i.film_id JOIN customer AS c ON c.customer_id = r.customer_id WHERE CAST(EPOCH(CAST(r.return_date AS TIMESTAMP)) / 86400.0 + 2440587.5 AS DOUBLE) - CAST(EPOCH(CAST(r.rental_date AS TIMESTAMP)) / 86400.0 + 2440587.5 AS DOUBLE) > f.rental_duration GROUP BY c.customer_id ORDER BY late_rentals DESC, customer_id NULLS FIRST LIMIT 10",
       "plain_error": "Catalog Error: Scalar Function with name julianday does not exist!"
     },
     {
@@ -205,14 +212,16 @@
     {
       "name": "actor_film_titles",
       "intent": "comma-separated film titles for the first five actors, titles in order",
-      "bucket": "loud_failure_unexplained",
+      "bucket": "loud_failure_fixed_by_rule",
       "plain": "TARGET_ERROR",
-      "querymem": "TARGET_ERROR",
-      "rules": [],
+      "querymem": "PASS",
+      "rules": [
+        "R-GROUP-BY-PK"
+      ],
       "traps": [],
       "gates": [],
       "plain_sql": "SELECT a.actor_id, a.first_name || ' ' || a.last_name AS actor, LISTAGG(t.title, ', ') AS films FROM actor AS a JOIN (SELECT fa.actor_id, f.title FROM film_actor AS fa JOIN film AS f ON f.film_id = fa.film_id ORDER BY f.title NULLS FIRST) AS t ON t.actor_id = a.actor_id WHERE a.actor_id <= 5 GROUP BY a.actor_id ORDER BY a.actor_id NULLS FIRST",
-      "target_sql": "SELECT a.actor_id AS actor_id, a.first_name || ' ' || a.last_name AS actor, LISTAGG(t.title, ', ') AS films FROM actor AS a JOIN (SELECT fa.actor_id AS actor_id, f.title AS title FROM film_actor AS fa JOIN film AS f ON f.film_id = fa.film_id ORDER BY f.title NULLS FIRST) AS t ON t.actor_id = a.actor_id WHERE a.actor_id <= 5 GROUP BY a.actor_id ORDER BY actor_id NULLS FIRST",
+      "target_sql": "SELECT a.actor_id AS actor_id, ANY_VALUE(a.first_name) || ' ' || ANY_VALUE(a.last_name) AS actor, LISTAGG(t.title, ', ') AS films FROM actor AS a JOIN (SELECT fa.actor_id AS actor_id, f.title AS title FROM film_actor AS fa JOIN film AS f ON f.film_id = fa.film_id ORDER BY f.title NULLS FIRST) AS t ON t.actor_id = a.actor_id WHERE a.actor_id <= 5 GROUP BY a.actor_id ORDER BY actor_id NULLS FIRST",
       "plain_error": "Binder Error: column \"first_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
     },
     {
@@ -246,7 +255,9 @@
       "plain": "PASS",
       "querymem": "PASS",
       "rules": [],
-      "traps": [],
+      "traps": [
+        "T-DATETIME-TEXT"
+      ],
       "gates": [],
       "plain_sql": "SELECT day, revenue, SUM(revenue) OVER (ORDER BY day NULLS FIRST) AS running_total FROM (SELECT CAST(payment_date AS DATE) AS day, SUM(amount) AS revenue FROM payment GROUP BY day) ORDER BY day NULLS FIRST LIMIT 10",
       "target_sql": "SELECT _0.day AS day, _0.revenue AS revenue, SUM(_0.revenue) OVER (ORDER BY _0.day NULLS FIRST) AS running_total FROM (SELECT CAST(payment.payment_date AS DATE) AS day, SUM(payment.amount) AS revenue FROM payment AS payment GROUP BY CAST(payment.payment_date AS DATE)) AS _0 ORDER BY day NULLS FIRST LIMIT 10"
@@ -260,25 +271,30 @@
       "rules": [
         "R-JULIANDAY"
       ],
-      "traps": [],
+      "traps": [
+        "T-DATETIME-TEXT"
+      ],
       "gates": [],
       "plain_sql": "SELECT c.name, ROUND(AVG(JULIANDAY(r.return_date) - JULIANDAY(r.rental_date)), 2) AS avg_days FROM rental AS r JOIN inventory AS i ON i.inventory_id = r.inventory_id JOIN film_category AS fc ON fc.film_id = i.film_id JOIN category AS c ON c.category_id = fc.category_id WHERE NOT r.return_date IS NULL GROUP BY c.name ORDER BY c.name NULLS FIRST",
-      "target_sql": "SELECT c.name AS name, ROUND(AVG((EPOCH(CAST(r.return_date AS TIMESTAMP)) / 86400.0 + 2440587.5) - (EPOCH(CAST(r.rental_date AS TIMESTAMP)) / 86400.0 + 2440587.5)), 2) AS avg_days FROM rental AS r JOIN inventory AS i ON i.inventory_id = r.inventory_id JOIN film_category AS fc ON fc.film_id = i.film_id JOIN category AS c ON c.category_id = fc.category_id WHERE NOT r.return_date IS NULL GROUP BY c.name ORDER BY name NULLS FIRST",
+      "target_sql": "SELECT c.name AS name, ROUND(AVG(CAST(EPOCH(CAST(r.return_date AS TIMESTAMP)) / 86400.0 + 2440587.5 AS DOUBLE) - CAST(EPOCH(CAST(r.rental_date AS TIMESTAMP)) / 86400.0 + 2440587.5 AS DOUBLE)), 2) AS avg_days FROM rental AS r JOIN inventory AS i ON i.inventory_id = r.inventory_id JOIN film_category AS fc ON fc.film_id = i.film_id JOIN category AS c ON c.category_id = fc.category_id WHERE NOT r.return_date IS NULL GROUP BY c.name ORDER BY name NULLS FIRST",
       "plain_error": "Catalog Error: Scalar Function with name julianday does not exist!"
     },
     {
       "name": "customer_rental_span",
       "intent": "the ten customers with the longest time between their first and last rental",
-      "bucket": "loud_failure_unexplained",
+      "bucket": "loud_failure_explained",
       "plain": "TARGET_ERROR",
       "querymem": "MISMATCH",
       "rules": [
-        "R-JULIANDAY"
+        "R-JULIANDAY",
+        "R-CAST-TRUNC"
       ],
-      "traps": [],
+      "traps": [
+        "T-DATETIME-TEXT"
+      ],
       "gates": [],
       "plain_sql": "SELECT customer_id, MIN(rental_date) AS first_rental, MAX(rental_date) AS last_rental, CAST(JULIANDAY(MAX(rental_date)) - JULIANDAY(MIN(rental_date)) AS INT) AS span_days FROM rental GROUP BY customer_id ORDER BY span_days DESC, customer_id NULLS FIRST LIMIT 10",
-      "target_sql": "SELECT rental.customer_id AS customer_id, MIN(rental.rental_date) AS first_rental, MAX(rental.rental_date) AS last_rental, CAST((EPOCH(CAST(MAX(rental.rental_date) AS TIMESTAMP)) / 86400.0 + 2440587.5) - (EPOCH(CAST(MIN(rental.rental_date) AS TIMESTAMP)) / 86400.0 + 2440587.5) AS INT) AS span_days FROM rental AS rental GROUP BY rental.customer_id ORDER BY span_days DESC, customer_id NULLS FIRST LIMIT 10",
+      "target_sql": "SELECT rental.customer_id AS customer_id, MIN(rental.rental_date) AS first_rental, MAX(rental.rental_date) AS last_rental, CAST(TRUNC(CAST(EPOCH(CAST(MAX(rental.rental_date) AS TIMESTAMP)) / 86400.0 + 2440587.5 AS DOUBLE) - CAST(EPOCH(CAST(MIN(rental.rental_date) AS TIMESTAMP)) / 86400.0 + 2440587.5 AS DOUBLE)) AS INT) AS span_days FROM rental AS rental GROUP BY rental.customer_id ORDER BY span_days DESC, customer_id NULLS FIRST LIMIT 10",
       "plain_error": "Catalog Error: Scalar Function with name julianday does not exist!"
     },
     {
@@ -288,7 +304,9 @@
       "plain": "PASS",
       "querymem": "PASS",
       "rules": [],
-      "traps": [],
+      "traps": [
+        "T-DATETIME-TEXT"
+      ],
       "gates": [],
       "plain_sql": "SELECT CAST(STRFTIME(CAST(rental_date AS TIMESTAMP), '%w') AS INT) AS weekday, COUNT(*) AS rentals FROM rental GROUP BY weekday ORDER BY weekday NULLS FIRST",
       "target_sql": "SELECT CAST(STRFTIME(rental.rental_date, '%w') AS INT) AS weekday, COUNT(*) AS rentals FROM rental AS rental GROUP BY CAST(STRFTIME(rental.rental_date, '%w') AS INT) ORDER BY weekday NULLS FIRST"
@@ -312,7 +330,9 @@
       "plain": "PASS",
       "querymem": "PASS",
       "rules": [],
-      "traps": [],
+      "traps": [
+        "T-DATETIME-TEXT"
+      ],
       "gates": [],
       "plain_sql": "SELECT i.store_id, COUNT(*) AS unreturned FROM rental AS r JOIN inventory AS i ON i.inventory_id = r.inventory_id WHERE r.return_date IS NULL GROUP BY i.store_id ORDER BY i.store_id NULLS FIRST",
       "target_sql": "SELECT i.store_id AS store_id, COUNT(*) AS unreturned FROM rental AS r JOIN inventory AS i ON i.inventory_id = r.inventory_id WHERE r.return_date IS NULL GROUP BY i.store_id ORDER BY store_id NULLS FIRST"
@@ -360,7 +380,9 @@
       "plain": "PASS",
       "querymem": "PASS",
       "rules": [],
-      "traps": [],
+      "traps": [
+        "T-DATETIME-TEXT"
+      ],
       "gates": [],
       "plain_sql": "SELECT STRFTIME(CAST(payment_date AS TIMESTAMP), '%Y-%m') AS month, COUNT(*) AS payments, SUM(amount) AS revenue, ROUND(AVG(amount), 2) AS avg_payment FROM payment GROUP BY month ORDER BY month NULLS FIRST",
       "target_sql": "SELECT STRFTIME(payment.payment_date, '%Y-%m') AS month, COUNT(*) AS payments, SUM(payment.amount) AS revenue, ROUND(AVG(payment.amount), 2) AS avg_payment FROM payment AS payment GROUP BY STRFTIME(payment.payment_date, '%Y-%m') ORDER BY month NULLS FIRST"
