@@ -6,7 +6,7 @@ The [README](../README.md) is the short version. This page has every detail: res
 
 [![ci](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-113%20passing-brightgreen) ![relate](https://img.shields.io/badge/Relate-1.5%20single%20file-blue) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
-> **Live, nothing to install:** [overview and 2:05 video](https://xuechunhhh.github.io/querymem-relate/) · [playground: run your own query on SQLite and DuckDB in the browser](https://xuechunhhh.github.io/querymem-relate/play.html)
+> **Live, nothing to install:** [overview and 1:59 video](https://xuechunhhh.github.io/querymem-relate/) · [playground: run your own query on SQLite and DuckDB in the browser](https://xuechunhhh.github.io/querymem-relate/play.html)
 
 **[For judges](#for-judges)** · **[Try your own query](#try-your-own-query)** · **[Use it from an agent](#use-it-from-a-coding-agent)**
 
@@ -143,7 +143,7 @@ The trap is `confirmed` only if the repro mismatches on two runs and the matcher
 
 ## The videos
 
-- **The 2:05 demo** on the [overview page](https://xuechunhhh.github.io/querymem-relate/) has three parts:
+- **The 1:59 demo** on the [overview page](https://xuechunhhh.github.io/querymem-relate/) has three parts:
   - the problem, in plain words
   - one real report followed through the Relate graph
   - a live recording of "Break a rule" in the playground
@@ -169,7 +169,7 @@ Two pages, published from `docs/` to GitHub Pages on every push to main. Both ru
 
 - **[Overview](https://xuechunhhh.github.io/querymem-relate/)**:
   - one report run live three ways
-  - the 2:05 video
+  - the 1:59 video
   - the graph story in three states: committed, after the counterexample and audit, and after the verified replacement
 - **[Playground](https://xuechunhhh.github.io/querymem-relate/play.html)**:
   - **Try your own query**: run it on SQLite and DuckDB.
@@ -256,7 +256,7 @@ Trust comes only from `Run` nodes, never from the author:
 | Relate and connected context (30) | [How it uses Relate](#how-it-uses-relate). The blast radius is one traversal, through `USED`, `CONVERTS`, `HAS`, and `REVISES*1..`. In the [playground](https://xuechunhhh.github.io/querymem-relate/play.html), "Break a rule" writes the test, runs, quarantine, and re-checks into Relate WASM, and shows each Cypher statement. You can also run `uv run querymem why R-LIKE-ILIKE`. |
 | Functionality (25) | The [playground](https://xuechunhhh.github.io/querymem-relate/play.html), `uv run querymem demo`, `uv run querymem try`, and `uv run pytest` (113 tests). CI runs the full Chinook and Sakila evals and the demo. |
 | Usefulness (20) | [Results on a real workload](#results-on-a-real-workload), including the [held-out Sakila run](#held-out-a-database-it-had-never-seen). The MCP tools let an agent check its own migrated SQL and teach the memory. |
-| Documentation (15) | The [README](../README.md), this guide, the [2:05 video](https://xuechunhhh.github.io/querymem-relate/), [check reference](reference.md), [Postgres pair](postgres.md), and `workload/*/prepare.py` |
+| Documentation (15) | The [README](../README.md), this guide, the [1:59 video](https://xuechunhhh.github.io/querymem-relate/), [check reference](reference.md), [Postgres pair](postgres.md), and `workload/*/prepare.py` |
 | Creativity (10) | Trust as a graph of engine runs, with counterexamples, quarantine, and verified replacement, instead of a static rule list |
 
 ## More

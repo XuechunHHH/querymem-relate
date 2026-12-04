@@ -4,7 +4,7 @@
 
 [![ci](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-113%20passing-brightgreen) ![relate](https://img.shields.io/badge/Relate-1.5%20single%20file-blue) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
-**[▶ 2:05 demo video](https://xuechunhhh.github.io/querymem-relate/)** · **[Playground: run your own query in the browser, nothing to install](https://xuechunhhh.github.io/querymem-relate/play.html)** · **[Full guide](docs/guide.md)**
+**[▶ 1:59 demo video](https://xuechunhhh.github.io/querymem-relate/)** · **[Playground: run your own query in the browser, nothing to install](https://xuechunhhh.github.io/querymem-relate/play.html)** · **[Full guide](docs/guide.md)**
 
 ![A counterexample quarantines a trusted rule, the graph lights up the 3 reports it broke, and a verified replacement turns them green again](assets/quarantine.gif)
 

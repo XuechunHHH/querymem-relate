@@ -23,6 +23,7 @@ from narration import SCRIPTS  # noqa: E402
 
 V = HERE / "media" / "videos" / "presentation" / "1080p60"
 OUT = HERE / "media" / "presentation-full.mp4"
+SPEED = 1.05  # the whole cut, picture and voice (pitch kept), so it fits the 2-minute limit
 
 
 def srt_cues(path: Path) -> list[tuple[float, float, str]]:
@@ -60,7 +61,9 @@ def main() -> None:
     norm = "fps=60,scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p"
     fc = f"[0:v]{norm}[v0];[1:v]{norm}[v1];[2:v]{norm}[v2];[v0][v1][v2]concat=n=3:v=1:a=0[v];"
     fc += "".join(f"[{i + 3}:a]aresample=48000,adelay={int(at * 1000)}:all=1[a{i}];" for i, (_, at) in enumerate(voice))
-    fc += "".join(f"[a{i}]" for i in range(len(voice))) + f"amix=inputs={len(voice)}:normalize=0[a]"
+    fc += "".join(f"[a{i}]" for i in range(len(voice))) + f"amix=inputs={len(voice)}:normalize=0[mix];"
+    fc = fc.replace("concat=n=3:v=1:a=0[v];", f"concat=n=3:v=1:a=0,setpts=PTS/{SPEED},fps=60[v];")
+    fc += f"[mix]atempo={SPEED}[a]"
     args += ["-filter_complex", fc, "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "medium", "-crf", "20",
              "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(OUT)]
     subprocess.run(args, check=True)
@@ -72,6 +75,7 @@ def main() -> None:
     cues = [(a, b, t) for a, b, t in main_cues]
     cues += [(a_len + c["start"], a_len + c["end"], c["text"]) for c in rec["cues"]]
     cues += [(a_len + b_len + a, a_len + b_len + b, t) for a, b, t in end_cues]
+    cues = [(a / SPEED, b / SPEED, t) for a, b, t in cues]
     (HERE / "presentation-full.srt").write_text("\n".join(f"{i}\n{ts(a)} --> {ts(b)}\n{t}\n" for i, (a, b, t) in enumerate(cues, 1)))
     print(f"wrote {OUT} ({duration(OUT):.1f} s, {len(cues)} captions)")
 
