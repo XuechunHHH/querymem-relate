@@ -467,7 +467,7 @@ def main(argv: list[str] | None = None) -> int:
     mc = sub.add_parser("mcp", help="Run a stdio MCP server: check, why, impact, results; with --write also counterexample, audit, propose_rule, learn.")
     mc.add_argument("--write", action="store_true", help="Let the agent add tests, rules, and traps. The engines still verify each one.")
     mc.set_defaults(fn=cmd_mcp)
-    ew = sub.add_parser("export-web", help="Write the graph and the demo's states as JSON for the browser view.")
+    ew = sub.add_parser("export-web", help="Write the graph and the demo's states as JSON for the website (overview and playground).")
     ew.add_argument("--out", default="docs/graph.json")
     ew.set_defaults(fn=cmd_export_web)
     dm = sub.add_parser("demo", help="Run the whole arc on a temp copy of the store: numbers, quarantine, blast radius, replacement.")

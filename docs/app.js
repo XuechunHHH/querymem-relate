@@ -1,4 +1,4 @@
-// Browser view for QueryMem (LLD-07). Renders the precomputed results from graph.json first, then loads
+// The website (overview and playground) for QueryMem (LLD-07, LLD-11). Renders the precomputed results from graph.json first, then loads
 // Relate WebAssembly (vendored under vendor/), rebuilds the exported graph in an in-memory database, and
 // answers every panel with Cypher run in the page.
 const ENGINE = "./vendor/relate-wasm-1.5.0/relate.js";
