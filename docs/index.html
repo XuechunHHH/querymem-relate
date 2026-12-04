@@ -103,21 +103,24 @@
   </section>
 
   <section id="console" class="section wrap" aria-labelledby="console-h">
-    <p class="eyebrow">Cypher</p>
-    <h2 id="console-h">Ask the graph yourself.</h2>
-    <p class="lede">Runs on the in-browser Relate graph for the selected state. Pick a preset or write your own. Ctrl+Enter or Cmd+Enter runs it.</p>
+    <p class="eyebrow">Ask the graph</p>
+    <h2 id="console-h">Ask the graph a question.</h2>
+    <p class="lede">Each answer is one Cypher query on the Relate graph in this page, for the graph state selected above. Pick a question; change the rule and the answer updates.</p>
     <div class="win console-win">
       <div class="win-bar">
         <span class="win-title">relate · cypher · querymem.rl</span>
         <span id="timing" class="win-meta"></span>
       </div>
-      <div class="prompt"><span class="ps" aria-hidden="true">querymem&gt;</span><textarea id="cypher" spellcheck="false" rows="9" aria-label="Cypher query"></textarea></div>
-      <div class="chiprow bar-row"><span class="try-label" aria-hidden="true">try:</span><div id="presets" class="presets" role="group" aria-label="Preset queries"></div></div>
-      <div class="row bar-row">
-        <label>$rule and $id <input id="ruleparam" value="R-LIKE-ILIKE"></label>
-        <button id="run" class="btn primary" disabled>Run ▶</button>
+      <div class="ask">
+        <div class="askrow"><span class="n">1</span><span class="asklabel">Question</span><div id="questions" class="presets" role="group" aria-label="Questions"></div></div>
+        <div class="askrow" id="aboutrow"><span class="n">2</span><label class="asklabel" for="askid">About</label><select id="askid"></select></div>
       </div>
+      <p id="answer" class="answer" aria-live="polite"></p>
       <div id="out"></div>
+      <details id="showcy" class="showcy"><summary>Show the Cypher, or write your own</summary>
+        <div class="prompt"><span class="ps" aria-hidden="true">querymem&gt;</span><textarea id="cypher" spellcheck="false" rows="8" aria-label="Cypher query"></textarea></div>
+        <div class="row bar-row"><span class="muted small"><code>$rule</code> and <code>$id</code> are the item chosen in 2. Ctrl+Enter or Cmd+Enter runs it.</span><button id="run" class="btn primary" disabled>Run ▶</button></div>
+      </details>
     </div>
   </section>
 </main>
