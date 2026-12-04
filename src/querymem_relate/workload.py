@@ -97,7 +97,8 @@ BUCKETS = (
 def bucket(plain: DiffResult, ours: DiffResult, rules: list[str], traps: list[str], gates: list[str]) -> str:
     """A fix is credited to a rule only when a verified rule applied. Otherwise the converter's
     typed conversion (sqlglot with the setup schema) did it. An explanation is a confirmed trap or
-    gate that fired. That is a correlation, so the report lists the rows for a person to check."""
+    gate that fired. That is a correlation, so the report lists the rows for a person to check.
+    A loud failure is explained only by a gate: a trap predicts different rows, not an error."""
     if plain.verdict == SOURCE_ERROR:
         return "invalid_query"
     if plain.verdict == PASS:
@@ -105,7 +106,8 @@ def bucket(plain: DiffResult, ours: DiffResult, rules: list[str], traps: list[st
     kind = "silent_drift" if plain.verdict == MISMATCH else "loud_failure"
     if ours.verdict == PASS:
         return f"{kind}_fixed_by_rule" if rules else f"{kind}_fixed_by_types"
-    return f"{kind}_explained" if (traps or gates) else f"{kind}_unexplained"
+    explains = gates if kind == "loud_failure" else traps or gates
+    return f"{kind}_explained" if explains else f"{kind}_unexplained"
 
 
 def _root(store: Path) -> Path:

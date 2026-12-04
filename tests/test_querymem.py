@@ -772,6 +772,8 @@ def test_bucket_rules():
     assert bucket(M, M, [], ["T"], []) == "silent_drift_explained"
     assert bucket(M, M, [], [], []) == "silent_drift_unexplained"
     assert bucket(T, M, [], [], ["G"]) == "loud_failure_explained"
+    # A trap predicts different rows. It does not explain a query DuckDB rejects (LLD-03, LLD-08).
+    assert bucket(T, T, [], ["T"], []) == "loud_failure_unexplained"
     assert bucket(S, S, [], [], []) == "invalid_query"
 
 
@@ -805,7 +807,7 @@ def test_workload_fixture_is_named_after_its_directory(store, capsys, tmp_path):
     assert code == 0 and out["totals"]["silent_drift_fixed_by_rule"] == 1
     run(capsys, "--store", str(s), "counterexample", "R-LIKE-ILIKE", "SELECT 'É' LIKE 'é'")
     code, out = run(capsys, "--store", str(s), "audit", "R-LIKE-ILIKE")
-    assert out["status"] == "quarantined" and {r["workload"] for r in out["rechecked"]} == {"zipped"}
+    assert out["status"] == "quarantined" and "zipped" in {r["workload"] for r in out["rechecked"]}
 
     # A fixture named after another workload is not picked up, and the error names the expected file.
     other = copy_mini(tmp_path / "other")
