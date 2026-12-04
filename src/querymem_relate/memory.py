@@ -87,7 +87,7 @@ def learn_trap(
             if not q:
                 raise ValueError(f"no workload query {query_id}")
             source = q[0]
-            ddl = workload.ddl_only(workload.fixture(workload.resolve_path(source["path"], store), pair).read_text(), pair.source)
+            ddl = workload.ddl_only(workload.read_fixture(workload.resolve_path(source["path"], store), pair.source), pair.source)
             if trap_id not in convert(source["sql"], pair, ddl, traps=[trap]).traps:
                 reasons.append(f"the matcher does not fire on {query_id}")
         status = "confirmed" if not reasons else "unconfirmed"
@@ -120,7 +120,7 @@ def _recheck(conn, store: Path, pair: Pair, items: list[dict], rules: list[Rule]
     for u in items:
         by_workload.setdefault(u["path"], []).append(u)
     for path, group in by_workload.items():
-        setup = (workload.resolve_path(path, store) / f"chinook.{workload.SUFFIX[pair.source]}.sql").read_text()
+        setup = workload.read_fixture(workload.resolve_path(path, store), pair.source)
         ddl = workload.ddl_only(setup, pair.source)
         with engines.executors(pair.source, pair.target, setup, check_timeout=engines.CHECK_TIMEOUT_S * (len(group) + 1)) as (src, tgt):
             for u in group:
@@ -234,13 +234,12 @@ def audit(store: Path, rule_id: str) -> dict:
     # Find every workload fixture before changing anything, so a missing file never leaves the
     # rule quarantined with nothing re-checked.
     users = graph.current_users(conn, rule_id)
-    setups: dict[str, Path] = {}
     for u in users:
-        f = workload.resolve_path(u["path"], store) / f"chinook.{workload.SUFFIX[pair.source]}.sql"
-        if not f.is_file():
+        try:
+            workload.fixture(workload.resolve_path(u["path"], store), pair.source)
+        except FileNotFoundError:
             conn.close()
-            raise FileNotFoundError(f"workload fixture {f} not found")
-        setups[u["path"]] = f
+            raise
 
     graph.set_status(conn, rule_id, "quarantined")
     report["status"] = "quarantined"

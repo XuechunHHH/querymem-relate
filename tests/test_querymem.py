@@ -18,6 +18,16 @@ from querymem_relate.knowledge import PAIRS, Gate, Pair, Rule, Test, Trap
 EXAMPLES = Path(__file__).parent.parent / "examples"
 SQLITE = PAIRS["sqlite->duckdb"]
 needs_pg = pytest.mark.skipif(not engines.available("postgres"), reason="uv sync --extra postgres")
+MINI = Path(__file__).parent / "workload_mini"
+
+
+def copy_mini(dest: Path) -> Path:
+    """Copy the mini workload to `dest`. Its fixture is named after the directory."""
+    import shutil
+
+    shutil.copytree(MINI, dest)
+    (dest / "workload_mini.sqlite.sql").rename(dest / f"{dest.name}.sqlite.sql")
+    return dest
 
 
 def _reject_nan(c):
@@ -762,20 +772,50 @@ def test_bucket_rules():
     assert bucket(M, M, [], ["T"], []) == "silent_drift_explained"
     assert bucket(M, M, [], [], []) == "silent_drift_unexplained"
     assert bucket(T, M, [], [], ["G"]) == "loud_failure_explained"
+    # A trap predicts different rows. It does not explain a query DuckDB rejects (LLD-03, LLD-08).
+    assert bucket(T, T, [], ["T"], []) == "loud_failure_unexplained"
     assert bucket(S, S, [], [], []) == "invalid_query"
 
 
 def test_eval_on_a_small_workload(store, capsys, tmp_path):
-    import shutil
-
     w = tmp_path / "mini"
-    shutil.copytree(Path(__file__).parent / "workload_mini", w)
+    copy_mini(w)
     code, out = run(capsys, "--store", str(store[0]), "eval", str(w))
     assert code == 0
     t = out["totals"]
     assert (t["correct"], t["silent_drift_fixed_by_types"], t["silent_drift_fixed_by_rule"], t["invalid_query"]) == (1, 1, 1, 1)
     report = json.loads(Path(out["report"]).read_text())
     assert {q["name"]: q["bucket"] for q in report["queries"]}["names_a_ci"] == "silent_drift_fixed_by_rule"
+
+
+def test_workload_fixture_is_named_after_its_directory(store, capsys, tmp_path):
+    import gzip
+    import shutil
+
+    from querymem_relate import workload
+
+    s = tmp_path / "z.rl"  # a copy, so the shared store records no extra workload
+    shutil.copy(store[0], s)
+    # A gzipped fixture named after the directory loads like a plain one, and audit finds it too.
+    w = copy_mini(tmp_path / "zipped")
+    plain = w / "zipped.sqlite.sql"
+    (w / "zipped.sqlite.sql.gz").write_bytes(gzip.compress(plain.read_bytes()))
+    text = plain.read_text()
+    plain.unlink()
+    assert workload.read_fixture(w, "sqlite") == text
+    code, out = run(capsys, "--store", str(s), "eval", str(w))
+    assert code == 0 and out["totals"]["silent_drift_fixed_by_rule"] == 1
+    run(capsys, "--store", str(s), "counterexample", "R-LIKE-ILIKE", "SELECT 'É' LIKE 'é'")
+    code, out = run(capsys, "--store", str(s), "audit", "R-LIKE-ILIKE")
+    assert out["status"] == "quarantined" and "zipped" in {r["workload"] for r in out["rechecked"]}
+
+    # A fixture named after another workload is not picked up, and the error names the expected file.
+    other = copy_mini(tmp_path / "other")
+    (other / "other.sqlite.sql").rename(other / "chinook.sqlite.sql")
+    with pytest.raises(FileNotFoundError, match="other.sqlite.sql"):
+        workload.fixture(other, "sqlite")
+    code, out = run(capsys, "--store", str(s), "eval", str(other))
+    assert (code, out["error"]["code"]) == (2, "NO_WORKLOAD")
 
 
 @needs_pg
@@ -798,7 +838,7 @@ def memory_store(store, tmp_path, capsys):
     path = tmp_path / "m.rl"
     shutil.copy(store[0], path)
     w = tmp_path / "mini"
-    shutil.copytree(Path(__file__).parent / "workload_mini", w)
+    copy_mini(w)
     run(capsys, "--store", str(path), "eval", str(w))
     return path
 
@@ -957,10 +997,8 @@ def test_proposal_errors(memory_store, capsys):
 
 
 def test_eval_on_another_store_does_not_touch_the_workload_report(store, capsys, tmp_path):
-    import shutil
-
     w = tmp_path / "mini2"
-    shutil.copytree(Path(__file__).parent / "workload_mini", w)
+    copy_mini(w)
     code, out = run(capsys, "--store", str(store[0]), "eval", str(w))
     assert code == 0
     assert not (w / "report.sqlite.json").exists()
@@ -1074,8 +1112,7 @@ def learn_store(store, tmp_path, capsys):
 
     path = tmp_path / "l.rl"
     shutil.copy(store[0], path)
-    w = tmp_path / "mini"
-    shutil.copytree(Path(__file__).parent / "workload_mini", w)
+    w = copy_mini(tmp_path / "mini")
     with open(w / "queries.sqlite.sql", "a") as f:
         f.write("\n-- name: mod_frac\n-- intent: remainder of a fraction\nSELECT Milliseconds % 2.5 FROM Track ORDER BY TrackId;\n")
     code, out = run(capsys, "--store", str(path), "eval", str(w))
