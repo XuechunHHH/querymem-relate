@@ -86,7 +86,7 @@ The trap is `confirmed` only if the repro mismatches on two runs and the matcher
 `docs/index.html` runs Relate in the browser (WebAssembly) on the same graph, in three real states: committed, after the counterexample and audit, and after the verified replacement. Every panel is a Cypher query, and the console lets you edit and run the blast-radius query yourself. To open it locally:
 
 ```bash
-python3 -m http.server -d docs 8000   # then open http://localhost:8000
+python3 -m http.server -d docs --bind 127.0.0.1 8000   # from the repo root, then open http://127.0.0.1:8000
 ```
 
 `uv run querymem export-web` regenerates `docs/graph.json` from the store.
