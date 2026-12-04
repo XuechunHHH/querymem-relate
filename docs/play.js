@@ -25,7 +25,11 @@ const VERDICT = {
   error: ["bad", ""],
 };
 
+const TRY = () => !!$("#ex-list");   // the playground page
+const HERO = () => !!$("#hero-cols"); // the landing page
+
 function setStatus(text, ready = false, state = ready ? "ready" : "busy") {
+  if (!TRY()) return;
   $("#engine-status").textContent = text;
   $("#run-check").disabled = !ready;
   $("#engine-badge").dataset.state = state;
@@ -103,7 +107,8 @@ async def check_json(sql):
 function sqlFor(ex, value) { return ex.sql.replace("{value}", value); }
 
 function pickExample(id) {
-  current = examples.find((e) => e.id === id);
+  current = examples.find((e) => e.id === id) || examples[0];
+  id = current.id;
   document.querySelectorAll("#ex-list button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.id === id)));
   const [before, after] = current.sql.split("{value}");
   $("#ex-sql").innerHTML = `<code>${esc(before)}</code><input id="ex-value" aria-label="The value to change" spellcheck="false" value="${esc(current.value)}" size="${Math.max(current.value.length + 1, 4)}"><code>${esc(after)}</code>`;
@@ -235,17 +240,9 @@ function heroFailed(message) {
 export async function setup(api) {
   host = api;
   examples = await (await fetch("play/examples.json")).json();
-  $("#ex-list").innerHTML = examples.map((e) => `<button type="button" data-id="${esc(e.id)}" aria-pressed="false">${esc(e.title)}</button>`).join("");
-  $("#ex-list").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => pickExample(b.dataset.id)));
-  $("#free").addEventListener("toggle", () => { if ($("#free").open) $("#free-sql").value = sqlFor(current, $("#ex-value").value); });
-  $("#free-sql").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runCheck(); } });
-  $("#run-check").addEventListener("click", runCheck);
-  const showState = () => { $("#play-state").textContent = STATE_NAMES[host.state()]; };
-  window.addEventListener("qm:state", showState);
-  showState();
-  pickExample(examples[0].id);
   const heroEx = examples.find((e) => e.id === HERO_EXAMPLE) ?? examples[0];
-  heroShell(heroEx);
+  if (HERO()) heroShell(heroEx);
+  if (TRY()) setupTry();
   setStatus("Loading SQLite, DuckDB, and the QueryMem converter in your browser. The first time takes about 10 seconds.");
   try {
     const t0 = performance.now();
@@ -255,8 +252,20 @@ export async function setup(api) {
     const lines = String(e.message || e).trim().split("\n");
     console.error(e);
     setStatus(`Could not start the engines (${lines[lines.length - 1]}). The rest of the page still works; or run it locally: querymem try.`, false, "error");
-    heroFailed(lines[lines.length - 1]);
+    if (HERO()) heroFailed(lines[lines.length - 1]);
     return;
   }
-  renderHero(heroEx);
+  if (HERO()) renderHero(heroEx);
+}
+
+function setupTry() {
+  $("#ex-list").innerHTML = examples.map((e) => `<button type="button" data-id="${esc(e.id)}" aria-pressed="false">${esc(e.title)}</button>`).join("");
+  $("#ex-list").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => pickExample(b.dataset.id)));
+  $("#free").addEventListener("toggle", () => { if ($("#free").open) $("#free-sql").value = sqlFor(current, $("#ex-value").value); });
+  $("#free-sql").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runCheck(); } });
+  $("#run-check").addEventListener("click", runCheck);
+  const showState = () => { $("#play-state").textContent = STATE_NAMES[host.state()]; };
+  window.addEventListener("qm:state", showState);
+  showState();
+  pickExample(new URLSearchParams(location.search).get("example") || examples[0].id);
 }

@@ -287,3 +287,11 @@ footer a { color: var(--ink); }
 .showcy { border-top: 1px solid var(--line); }
 .showcy > summary { cursor: pointer; padding: 10px 20px; color: var(--brand); font-size: 14px; }
 @media (max-width: 560px) { .asklabel { width: auto; } .answer { margin-left: 14px; margin-right: 14px; } }
+
+/* ---- Landing: video and the playground call to action ---- */
+.video-win video { display: block; width: 100%; height: auto; background: #000; }
+.cta .actions { margin-top: 16px; }
+.state-pick .stepper { margin: 0; }
+.stateline { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
+.stepper.compact { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; padding: 3px; gap: 2px; background: var(--surface-2); }
+.stepper.compact button { min-height: 30px; padding: 0 10px; font-size: 13px; }

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>QueryMem on Relate: playground</title>
+<link rel="stylesheet" href="style.css">
+<link rel="modulepreload" href="vendor/relate-wasm-1.5.0/relate.js">
+</head>
+<body>
+<header class="top">
+  <div class="wrap topbar">
+    <a class="mark" href="#">querymem <span>on Relate</span></a>
+    <nav class="toplinks" aria-label="Sections">
+      <a href="index.html">Overview</a>
+      <a href="#try">Try a query</a>
+      <a href="#console">Ask the graph</a>
+    </nav>
+    <span class="ver">relate-wasm 1.5.0</span>
+  </div>
+</header>
+
+<main>
+
+
+  <section id="try" class="section wrap" aria-labelledby="try-h">
+    <p class="eyebrow">Try it</p>
+    <h2 id="try-h">Run your own query on both engines.</h2>
+    <p class="lede">SQLite, DuckDB, and the QueryMem converter run in this page, on the public Chinook music-store database. Nothing is sent anywhere.</p>
+
+    <div class="win play-win">
+      <div class="win-bar">
+        <span class="win-title">querymem · sqlite → duckdb · wasm · chinook</span>
+        <span id="engine-badge" class="badge" data-state="busy">loading</span>
+      </div>
+      <ol class="trysteps">
+        <li>
+          <h3><span class="n">1</span> Pick an example</h3>
+          <div class="chiprow"><span class="try-label" aria-hidden="true">try:</span><div id="ex-list" class="exlist" role="group" aria-label="Examples"></div></div>
+          <p id="ex-shows" class="shows"></p>
+        </li>
+        <li>
+          <h3><span class="n">2</span> Change the highlighted value</h3>
+          <div class="sqlline"><span class="ps" aria-hidden="true">sqlite&gt;</span> <span id="ex-sql"></span></div>
+          <p id="ex-try" class="muted small"></p>
+          <details id="free"><summary>Or edit the whole query</summary>
+            <textarea id="free-sql" rows="4" spellcheck="false" aria-label="Your SQLite query"></textarea>
+            <p class="muted small">Any SQLite query on Chinook's tables: Artist, Album, Track, Genre, MediaType, Customer, Employee, Invoice, InvoiceLine, Playlist, PlaylistTrack. Ctrl+Enter or Cmd+Enter runs it.</p>
+          </details>
+        </li>
+        <li>
+          <h3><span class="n">3</span> Run it</h3>
+          <p class="runrow"><button id="run-check" class="btn primary" disabled>Run on both engines ▶</button> <span id="engine-status" class="muted small" aria-live="polite"></span></p>
+          <div class="stateline"><span class="muted small">Rules trusted in graph state</span>
+          <div class="stepper compact" role="group" aria-label="Graph state">
+            <button data-snap="committed" class="active" aria-pressed="true" disabled><span class="n">1</span> Trusted rule</button>
+            <button data-snap="after_audit" aria-pressed="false" disabled><span class="n">2</span> Quarantined</button>
+            <button data-snap="after_replacement" aria-pressed="false" disabled><span class="n">3</span> Replaced</button>
+          </div>
+          <span class="muted small"><a href="index.html#story">What are the states?</a> <span id="play-state" hidden></span></span></div>
+        </li>
+        <li>
+          <h3><span class="n">4</span> Read the result</h3>
+          <div id="check-out" aria-live="polite"></div>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="console" class="section wrap" aria-labelledby="console-h">
+    <p class="eyebrow">Ask the graph</p>
+    <h2 id="console-h">Ask the graph a question.</h2>
+    <p class="lede">Each answer is one Cypher query on the Relate graph in this page, for the graph state selected above. Pick a question; change the rule and the answer updates.</p>
+    <div class="win console-win">
+      <div class="win-bar">
+        <span class="win-title">relate · cypher · querymem.rl</span>
+        <span id="timing" class="win-meta"></span>
+      </div>
+      <div class="ask">
+        <div class="askrow"><span class="n">1</span><span class="asklabel">Question</span><div id="questions" class="presets" role="group" aria-label="Questions"></div></div>
+        <div class="askrow" id="aboutrow"><span class="n">2</span><label class="asklabel" for="askid">About</label><select id="askid"></select></div>
+      </div>
+      <p id="answer" class="answer" aria-live="polite"></p>
+      <div id="out"></div>
+      <details id="showcy" class="showcy"><summary>Show the Cypher, or write your own</summary>
+        <div class="prompt"><span class="ps" aria-hidden="true">querymem&gt;</span><textarea id="cypher" spellcheck="false" rows="8" aria-label="Cypher query"></textarea></div>
+        <div class="row bar-row"><span class="muted small"><code>$rule</code> and <code>$id</code> are the item chosen in 2. Ctrl+Enter or Cmd+Enter runs it.</span><button id="run" class="btn primary" disabled>Run ▶</button></div>
+      </details>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap">
+  Data: <code>data/querymem.rl</code>, exported by <code>querymem export-web</code>. The workload is the public
+  <a href="https://github.com/lerocha/chinook-database">Chinook</a> database. Engine: <code>@relate/relate-wasm@1.5.0</code>
+  (Apache-2.0), served from <code>docs/vendor/</code>.
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

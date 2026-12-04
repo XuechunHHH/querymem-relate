@@ -4,7 +4,9 @@
 
 [![ci](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-109%20passing-brightgreen) ![relate](https://img.shields.io/badge/Relate-1.5%20single%20file-blue) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
-**[Demo video (TBD)](#)** · **[Browser view](#browser-view)** · **[For judges](#for-judges)** · **[Use it from an agent](#use-it-from-a-coding-agent)**
+> **Live, nothing to install:** [overview and 90 s video](https://xuechunhhh.github.io/querymem-relate/) · [playground: run your own query on SQLite and DuckDB in the browser](https://xuechunhhh.github.io/querymem-relate/play.html)
+
+**[For judges](#for-judges)** · **[Try your own query](#try-your-own-query)** · **[Use it from an agent](#use-it-from-a-coding-agent)**
 
 ![A counterexample quarantines a trusted rule, the graph lights up the 3 reports it broke, and a verified replacement turns them green again](assets/quarantine.gif)
 
@@ -39,7 +41,7 @@ It runs in about 5 seconds, on a temp copy of the committed graph. The repo is n
 
 ## Try your own query
 
-**In the browser, nothing to install.** Open the [browser view](#browser-view). Under "Try your own query":
+**In the browser, nothing to install.** Open the [playground](https://xuechunhhh.github.io/querymem-relate/play.html):
 
 1. Pick an example.
 2. Change the highlighted value.
