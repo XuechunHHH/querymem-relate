@@ -73,6 +73,7 @@
     <p class="eyebrow">Break a rule</p>
     <h2 id="break-h">Find a case a trusted rule gets wrong.</h2>
     <p class="lede">Write a test a rule must pass. The page runs it on SQLite and DuckDB. If the engines disagree, QueryMem quarantines the rule, finds every report that used it with one Cypher traversal, and checks each one again, all in the Relate graph in this page.</p>
+    <p class="lede"><strong>It isn't a mock-up.</strong> It runs the same graph functions as the CLI's <code>counterexample</code> and <code>audit</code> commands, on Relate WASM in this page, and a test checks that both paths give the same result.</p>
     <div class="win">
       <div class="win-bar"><span class="win-title">querymem · audit · relate wasm</span><span id="break-badge" class="badge" data-state="busy">loading</span></div>
       <ol class="trysteps">

@@ -119,6 +119,7 @@ def big(text: str, size: int = 72, color=WHITE) -> Text:
 
 class Presentation(Voiced):
     SCRIPT = "presentation"
+    MAIN_ONLY = False
 
     def construct(self):
         t = chinook_totals()
@@ -307,6 +308,9 @@ class Presentation(Voiced):
             self.play(FadeIn(nums), FadeIn(of), run_time=0.4)
             self.play(trackers[0].animate.set_value(t["fixed"]), trackers[1].animate.set_value(t["explained"]), run_time=1.4)
 
+        if self.MAIN_ONLY:
+            return  # assemble.py splices in the live playground recording, then EndCard
+
         # ---- Part 3: try it -----------------------------------------------------------------------
         with line("c1"):
             self.play(FadeOut(nums), FadeOut(of), run_time=0.3)
@@ -326,3 +330,21 @@ class Presentation(Voiced):
     def subtitle_mobs(self) -> list:
         """The caption on screen, which a wipe of the scene keeps."""
         return [self.subtitle]
+
+
+class PresentationMain(Presentation):
+    """Parts 1 and 2; video/assemble.py adds the playground recording and EndCard."""
+    SRT = "presentation-main"
+    MAIN_ONLY = True
+
+
+class EndCard(Voiced):
+    SCRIPT = "presentation"
+    SRT = "presentation-end"
+
+    def construct(self):
+        with self.line("c2"):
+            end = VGroup(big("QueryMem on Relate", 64), label("Memory your agent can check.", 32, GREY_B),
+                         label("xuechunhhh.github.io/querymem-relate", 24, TEAL, mono=True)).arrange(DOWN, buff=0.35).shift(UP * 0.4)
+            self.play(FadeIn(end, shift=UP * 0.2), run_time=0.6)
+        self.wait(1.5)
