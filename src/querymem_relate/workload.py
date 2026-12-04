@@ -1,7 +1,8 @@
 """Run a query workload on one pair and measure what plain transpile gets wrong (LLD-03).
 
-A workload directory holds the fixture (`chinook.<suffix>.sql`) and the queries
-(`queries.<suffix>.sql`). Each query has a `-- name:` line and an `-- intent:` line.
+A workload directory holds the fixture (`<directory name>.<suffix>.sql`, or `.sql.gz` for a large
+one) and the queries (`queries.<suffix>.sql`). Each query has a `-- name:` line and an `-- intent:`
+line.
 
 Every query runs twice in the same loaded sessions: the plain `sqlglot.transpile` output, and the
 QueryMem conversion. Each is compared with the source engine, and the pair of results decides the
@@ -11,6 +12,7 @@ query's bucket.
 from __future__ import annotations
 
 import datetime
+import gzip
 import os
 import re
 import uuid
@@ -24,6 +26,22 @@ from querymem_relate.knowledge import Pair
 
 SUFFIX = {"sqlite": "sqlite", "postgres": "pg"}
 NAME = re.compile(r"^--\s*name:\s*(\S+)\s*$", re.MULTILINE)
+
+
+def fixture(workload: Path, source: str) -> Path:
+    """The workload's fixture for a source dialect: `<directory name>.<suffix>.sql`, or the same
+    name with `.gz`. Raises FileNotFoundError naming the expected file."""
+    w = Path(workload).resolve()
+    plain = w / f"{w.name}.{SUFFIX[source]}.sql"
+    for f in (plain, plain.with_name(plain.name + ".gz")):
+        if f.is_file():
+            return f
+    raise FileNotFoundError(f"workload fixture {plain} (or {plain.name}.gz) not found")
+
+
+def read_fixture(workload: Path, source: str) -> str:
+    f = fixture(workload, source)
+    return gzip.decompress(f.read_bytes()).decode("utf-8") if f.suffix == ".gz" else f.read_text()
 
 
 @dataclass
@@ -122,7 +140,7 @@ def run(workload: Path, pair: Pair, store: Path = graph.DEFAULT_STORE, *, record
     """Run the workload. With `record`, write the workload, its queries, and one conversion per
     query to the graph, replacing the previous eval's conversions for this pair (LLD-04)."""
     suffix = SUFFIX[pair.source]
-    setup = (workload / f"chinook.{suffix}.sql").read_text()
+    setup = read_fixture(workload, pair.source)
     queries = parse_queries((workload / f"queries.{suffix}.sql").read_text())
     ddl = ddl_only(setup, pair.source)
 
