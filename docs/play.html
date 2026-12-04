@@ -15,6 +15,7 @@
     <nav class="toplinks" aria-label="Sections">
       <a href="index.html">Overview</a>
       <a href="#try">Try a query</a>
+      <a href="#break">Break a rule</a>
       <a href="#console">Ask the graph</a>
     </nav>
     <span class="ver">relate-wasm 1.5.0</span>
@@ -64,6 +65,23 @@
           <h3><span class="n">4</span> Read the result</h3>
           <div id="check-out" aria-live="polite"></div>
         </li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="break" class="section wrap" aria-labelledby="break-h">
+    <p class="eyebrow">Break a rule</p>
+    <h2 id="break-h">Find a case a trusted rule gets wrong.</h2>
+    <p class="lede">Write a test a rule must pass. The page runs it on SQLite and DuckDB. If the engines disagree, QueryMem quarantines the rule, finds every report that used it with one Cypher traversal, and checks each one again, all in the Relate graph in this page.</p>
+    <div class="win">
+      <div class="win-bar"><span class="win-title">querymem · audit · relate wasm</span><span id="break-badge" class="badge" data-state="busy">loading</span></div>
+      <ol class="trysteps">
+        <li><h3><span class="n">1</span> Pick a rule</h3><select id="break-rule" aria-label="Rule to break"></select> <span id="break-summary" class="muted small"></span></li>
+        <li><h3><span class="n">2</span> Write a test it must pass</h3>
+          <div class="sqlline"><span class="ps" aria-hidden="true">sqlite&gt;</span> <input id="break-sql" spellcheck="false" aria-label="Test SQL" value="SELECT 'É' LIKE 'é'"></div>
+          <p class="muted small">Any SQLite query; it can read the Chinook tables. <span id="break-hint"></span></p></li>
+        <li><h3><span class="n">3</span> Run the audit</h3><p class="runrow"><button id="break-run" class="btn primary" disabled>Audit the rule ▶</button> <button id="break-reset" class="btn" disabled>Reset the graph</button></p></li>
+        <li><h3><span class="n">4</span> See what Relate recorded</h3><div id="break-out" aria-live="polite"><p class="muted">Press "Audit the rule" to run your test.</p></div></li>
       </ol>
     </div>
   </section>

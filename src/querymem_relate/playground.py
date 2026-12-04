@@ -128,3 +128,102 @@ async def check(sql: str, ddl: str, conn: GraphConn, run_source: Callable[[str],
         "plain": {**show(plain), "same": same(plain)},
         "querymem": {**show(ours), "same": matched},
     }
+
+
+# ---- Break a rule yourself (LLD-11) ------------------------------------------------------------
+
+
+class _Logged(GraphConn):
+    """Records every statement that writes to the graph, so the page can show what Relate stored."""
+
+    WRITES = ("CREATE", "SET ", "MERGE", "DELETE")
+
+    def __init__(self, inner: GraphConn):
+        self._inner, self.writes = inner, []
+
+    def execute(self, query: str, params: dict | None = None):
+        if any(w in query for w in self.WRITES):
+            self.writes.append({"cypher": " ".join(query.split()), "params": {k: v for k, v in (params or {}).items() if isinstance(v, (str, int, float)) and len(str(v)) < 120}})
+        return self._inner.execute(query, params)
+
+
+def _find_rule(conn: GraphConn, pair, rule_id: str):
+    from querymem_relate.knowledge.template import template_rule
+
+    for r in pair.rules:
+        if r.id == rule_id:
+            return r
+    for r in graph.proposed_rules(conn, pair.source, pair.target):
+        if r["id"] == rule_id:
+            return template_rule(r["id"], r["summary"], r["match"], r["rewrite"], pair.source, pair.target, [])
+    return None
+
+
+async def _verdict(src_sql: str, tgt_sql: str, run_source, run_target, order_keys, strict) -> dict:
+    try:
+        src = [tuple(r) for r in run_source(src_sql)]
+    except Exception as e:  # noqa: BLE001
+        return {"verdict": "SOURCE_ERROR", "error": str(e).splitlines()[0]}
+    try:
+        tgt = [tuple(from_js(c) for c in row) for row in await run_target(tgt_sql)]
+    except Exception as e:  # noqa: BLE001
+        return {"verdict": "TARGET_ERROR", "source": src, "error": str(e).splitlines()[0]}
+    same = rows_match(src, tgt, order_keys=order_keys, strict=strict)
+    return {"verdict": "PASS" if same else "MISMATCH", "source": src, "target": tgt}
+
+
+async def break_rule(rule_id: str, sql: str, ddl: str, conn: GraphConn, run_source, run_target, engines: str, at: str,
+                     pair_name: str = "sqlite->duckdb") -> dict:
+    """What `querymem counterexample` then `querymem audit` do, in the page: add the test, run it with
+    only this rule, and if the engines disagree, quarantine the rule and re-check every report that
+    used it, recording each re-check as a Conversion that REVISES the old one. Uses the same graph
+    functions as the CLI, on the Relate graph in the page. The rule's earlier tests are not re-run
+    here: their runs are already in the graph."""
+    import uuid
+
+    pair = PAIRS[pair_name]
+    log = _Logged(conn)
+    rule = _find_rule(log, pair, rule_id)
+    if rule is None:
+        return {"error": f"No {pair.name} rule named {rule_id}."}
+    try:
+        conv = convert(sql, pair, ddl, rules=[rule])  # the Chinook schema, so a test can read its tables
+    except sqlglot.errors.SqlglotError as e:
+        return {"error": f"The test does not parse as SQLite: {str(e).splitlines()[0]}"}
+    fired = rule.id in conv.rules
+    d = await _verdict(sql, conv.target_sql, run_source, run_target, conv.order_keys, pair.strict_types)
+    if d["verdict"] == "SOURCE_ERROR":
+        return {"error": f"SQLite rejected the test, so there is nothing to compare: {d['error']}"}
+    test_id = f"{rule_id}#yours-{uuid.uuid4().hex[:6]}"
+    graph.add_test(log, rule_id, test_id, sql, "", conv.target_sql, origin="counterexample")
+    graph.add_run(log, test_id, "audit", d["verdict"], d.get("source"), d.get("target"), engines, at)
+    out = {"rule": rule_id, "test": test_id, "fired": fired, "target_sql": conv.target_sql, "verdict": d["verdict"],
+           "source": jsonable([[_display(c) for c in r] for r in d.get("source", [])]),
+           "target": jsonable([[_display(c) for c in r] for r in d.get("target", [])]) if "target" in d else d.get("error"),
+           "status": "trusted", "rechecked": []}
+    if d["verdict"] == "PASS":
+        out["writes"] = log.writes
+        return out
+    import time
+
+    t0 = time.perf_counter()
+    users = [u for u in graph.current_users(log, rule_id) if u["pair"] == pair.name]
+    out["traversal"] = {
+        "cypher": "MATCH (:Rule {id: $id})<-[:USED]-(c:Conversion {status: 'current'})-[:CONVERTS]->(q:Query)<-[:HAS]-(w:Workload)",
+        "ms": round((time.perf_counter() - t0) * 1000, 2), "rows": len(users),
+    }
+    graph.set_status(log, rule_id, "quarantined")
+    out["status"] = "quarantined"
+    status = graph.statuses(log, pair.source, pair.target)
+    rules = trusted_rules(log, pair)
+    for u in users:
+        c2 = convert(u["sql"], pair, ddl, rules=rules, traps=known_traps(log, pair))
+        r2 = await _verdict(u["sql"], c2.target_sql, run_source, run_target, c2.order_keys, pair.strict_types)
+        hits = [t for t in c2.traps + c2.gates if status.get(t) == "confirmed"]
+        new_id = f"{u['query_id']}@{at}#{uuid.uuid4().hex[:8]}"
+        graph.add_conversion(log, new_id, u["query_id"], pair.name, c2.target_sql, r2["verdict"], "rechecked", at, c2.rules, hits,
+                             {"verdict": r2["verdict"], "engines": engines})
+        graph.revise(log, u["conversion"], new_id)
+        out["rechecked"].append({"query": u["query"], "before": u["verdict"], "after": r2["verdict"], "rules": c2.rules})
+    out["writes"] = log.writes
+    return out

@@ -1268,3 +1268,45 @@ def test_browser_wheel_matches_the_source():
     with zipfile.ZipFile(wheel) as z:
         stale = [n for n in z.namelist() if n.endswith(".py") and z.read(n) != (root / "src" / n).read_bytes()]
     assert not stale, f"rebuild with `uv build --wheel --out-dir docs/py`: {stale}"
+
+
+def test_break_rule_in_the_page_matches_the_cli_audit(tmp_path):
+    # The playground's "Break a rule" uses the CLI's graph functions on a writable graph.
+    import asyncio
+    import shutil
+    import sqlite3
+
+    import duckdb
+
+    from querymem_relate import playground, workload
+
+    fixture = (Path(__file__).parent.parent / "workload" / "chinook" / "chinook.sqlite.sql").read_text()
+    src = sqlite3.connect(":memory:")
+    src.executescript(fixture)
+    tgt = duckdb.connect()
+    for stmt in playground.duckdb_setup(fixture):
+        tgt.execute(stmt)
+    path = tmp_path / "b.rl"
+    shutil.copy(graph.DEFAULT_STORE, path)
+    store = graph.connect(path)
+    conn = playground.GraphConn(lambda q, p: store.execute(q, p).data())
+
+    async def run_target(q):
+        return [list(r) for r in tgt.execute(q).fetchall()]
+
+    def brk(rule, sql, at):
+        return asyncio.run(playground.break_rule(rule, sql, workload.ddl_only(fixture, "sqlite"), conn,
+                                                 lambda q: src.execute(q).fetchall(), run_target, "test", at))
+
+    try:
+        held = brk("R-JULIANDAY", "SELECT julianday('2024-03-01')", "2026-12-04T00:00:00")
+        assert (held["verdict"], held["status"], held["rechecked"]) == ("PASS", "trusted", [])
+        broke = brk("R-LIKE-ILIKE", "SELECT 'É' LIKE 'é'", "2026-12-04T00:00:01")
+        assert (broke["verdict"], broke["status"]) == ("MISMATCH", "quarantined")
+        assert sorted((x["query"], x["after"]) for x in broke["rechecked"]) == [
+            ("artists_named_the", "MISMATCH"), ("audio_media_types", "PASS"),
+            ("customers_city_search", "MISMATCH"), ("customers_last_name_g", "MISMATCH")]
+        assert broke["traversal"]["rows"] == 4 and any(":REVISES" in w["cypher"] for w in broke["writes"])
+        assert graph.statuses(store, "sqlite", "duckdb")["R-LIKE-ILIKE"] == "quarantined"
+    finally:
+        store.close()
