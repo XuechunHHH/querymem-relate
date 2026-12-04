@@ -1,46 +1,52 @@
-# Presentation cut, about 90 seconds (draft for review)
+# Presentation video (2:05), as built
 
-Two registers. Part 1 is fast and plain, for someone who knows nothing about SQL: short lines, one
-big idea per screen, kinetic type on black. Parts 2 and 3 slow down into the 3Blue1Brown style: one
-graph, things drawn and recoloured, with time to read.
+Three parts: a fast plain-language opening, one real report followed through the Relate graph (Manim, 3Blue1Brown style), and a live recording of the playground's Break a rule. Times are from `video/presentation-full.srt`; every number and name comes from the repo, and the render refuses to run if the narration disagrees with the reports. Build steps: README, The videos.
 
-Every number and name comes from the repo: the Chinook reports, the `querymem demo` run, and the
-playground.
 
-## Part 1: the problem (0:00 to 0:30, fast)
+## 1. The problem
 
 | Time | Voice | Screen |
 |---|---|---|
-| 0:00 | "Every company runs on reports. Sales. Customers. Revenue." | Three words punch in, one per beat. |
-| 0:05 | "Behind every report is a database query, written in SQL." | A report card flips over to show its SQL. |
-| 0:09 | "Companies keep moving those queries to faster databases. And now AI agents rewrite them for us. In minutes." | A stack of queries flies from a box labelled SQLite to one labelled DuckDB (names only, no logos). A counter spins: 1, 10, 1,000. |
-| 0:16 | "Here's the catch." | Hard cut to black, one word. |
-| 0:18 | "The query still runs. No error. No warning. And it gives a different answer." | The real one: `LIKE 'g%'`. SQLite 7 customers, DuckDB 0. The 0 is boxed in red. |
-| 0:24 | "On a real test database, plain translation returned wrong rows for 13 of 60 reports. Silently." | 60 dots; 13 turn red. |
-| 0:28 | "So how do you trust an agent's rewrite?" | A question mark, held. |
+| 0:00 | "Every company runs on reports. Sales. Customers. Revenue." | Three words punch in: Sales. Customers. Revenue. |
+| 0:04 | "Behind every report is a database query, written in SQL." | A report card flips over to show its SQL. |
+| 0:08 | "Teams move those queries to faster databases, and AI agents now rewrite them in minutes." | Queries move from SQLite to DuckDB; a counter runs to 1,000, rewritten by an AI agent. |
+| 0:14 | "Here's the catch." | One line on black. |
+| 0:15 | "The query still runs. No error. No warning. And it gives a different answer." | `LIKE 'g%'`: SQLite 7 customers, DuckDB 0, boxed in red. |
+| 0:20 | "On a real test database, plain translation got 13 of 60 reports wrong. Silently." | 60 dots; 13 turn red. |
+| 0:27 | "So how do you trust an agent's rewrite?" | A question mark. |
 
-## Part 2: QueryMem (0:30 to 1:20, 3Blue1Brown pace)
-
-| Time | Voice | Screen |
-|---|---|---|
-| 0:30 | "Meet QueryMem: memory for coding agents, stored as a graph in Relate." | The title writes in, then shrinks into a node. |
-| 0:35 | "When QueryMem learns a fix, like rewriting LIKE as ILIKE, it does not just remember it. It proves it: tests that run on both databases, linked to the rule." | The rule node, with tests drawn in on the left, each with a green check. |
-| 0:45 | "Every conversion it makes links back to the rules it used." | Four report nodes drawn in on the right, connected. |
-| 0:50 | "Now one accented letter breaks the rule. QueryMem quarantines it." | The É test appears; the rule turns red. |
-| 0:56 | "Which reports relied on it? One graph traversal answers that. Three of four." | Red pulses run along the edges; 3 reports turn red. The Cypher line writes in. |
-| 1:04 | "A fix must pass every test the old rule had, the counterexample included. Then the three reports are checked again, and they match." | The new rule takes over the edges; the reports turn green, with their history: PASS, MISMATCH, PASS. |
-| 1:14 | "Across 60 reports: 10 fixed, 5 explained, none broken." | Three numbers count up. |
-
-## Part 3: try it (1:20 to 1:30)
+## 2. One report through the Relate graph
 
 | Time | Voice | Screen |
 |---|---|---|
-| 1:20 | "Try it in your browser. Pick a query, change one value, run it on both engines. Nothing to install." | A screenshot of the playground: the three result columns, 8, 0, 8. |
-| 1:26 | "QueryMem on Relate. Memory your agent can check." | End card with the repo link. |
+| 0:29 | "Meet QueryMem: memory for coding agents, kept in Relate. One small graph file. No server." | The file `querymem.rl`: Relate graph database, embedded, one file, its size and node count read from the store. |
+| 0:36 | "One real report in it: customers whose last name starts with g." | A `:Query` node, customers_last_name_g, `LIKE 'g%'`. |
+| 0:41 | "Converting it adds a Conversion node, linked to the report and to the rule it used: LIKE becomes ILIKE." | `:Conversion` (verdict: PASS) with `:CONVERTS` and `:USED` to `:Rule R-LIKE-ILIKE`. |
+| 0:48 | "The rule's proof is Test nodes, each with Run nodes on SQLite and DuckDB." | `:Test` nodes with `:CHECKS`, `:Run` nodes with `:OF`. |
+| 0:54 | "A new test, a capital E with an accent, fails. The rule is quarantined." | The É test; its run fails; status: quarantined. |
+| 0:59 | "Who relied on it? One Cypher query along the USED edges: four reports, in under a millisecond." | The real Cypher; pulses along the edges; four reports; the measured time on Relate. |
+| 1:05 | "Each is checked again. A new Conversion revises the old one, so the history stays in the graph. Three now break." | A new `:Conversion` with `:REVISES`; three reports turn red. |
+| 1:13 | "A replacement must pass every old test, the counterexample too. It does. The three match again." | `R-LIKE-ASCII-FOLD` with `:DEPRECATED_BY`; edges move to it; the reports match again. |
+| 1:19 | "Across 60 reports: 10 fixed, 5 explained, none broken." | 10 fixed, 5 explained, 0 broken. |
 
-## Production notes
+## 3. The playground, live
 
-- Voice: the same local Kokoro voice, a little faster in Part 1 (speed 1.15) than in Part 2 (1.0).
-- No music, so there is no licence question. A soft click on each Part 1 cut is optional.
-- Part 2 reuses the current scene code, shortened.
-- Captions burned in, plus an `.srt` file.
+| Time | Voice | Screen |
+|---|---|---|
+| 1:24 | "Try it yourself in the playground. Pick a rule, write a test it must pass, and press Audit the rule." | Live recording of play.html: pick R-LIKE-ILIKE, type `SELECT 'É' LIKE 'é'`, press Audit the rule. |
+| 1:30 | "Your test runs on SQLite and DuckDB, right in the browser. They disagree, so QueryMem quarantines the rule." | The verdict: broken, SQLite vs DuckDB. |
+| 1:39 | "Then one traversal in Relate finds every report that used it. Three of four now return wrong rows." | The traversal with its time, then the blast radius: 3 of 4 MISMATCH. |
+| 1:46 | "Every change Relate stored is listed, as Cypher." | The 11 Cypher statements Relate stored. |
+| 1:49 | "It isn't a mock-up. It runs the same graph functions as the command line, on Relate in your browser, and a test checks both give the same result." | Callout: It isn't a mock-up. |
+
+## End
+
+| Time | Voice | Screen |
+|---|---|---|
+| 1:59 | "QueryMem on Relate. Memory your agent can check." | End card with the site address. |
+
+## Production
+
+- Voice: local Kokoro `am_michael`; spoken overrides where a caption would be misread ("Query Mem", "eye-like").
+- Captions: burned in and in the SRT; checked against a speech-to-text transcript of the final audio.
+- The playground part is recorded from the deployed site by `video/record_playground.mjs`.

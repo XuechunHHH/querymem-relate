@@ -1,4 +1,4 @@
-"""The ~90 s presentation cut (plan: video/presentation.md). Part 1 is fast kinetic type for people
+"""The story part of the presentation video (plan: video/presentation.md; video/assemble.py adds the playground recording and the end card). Part 1 is fast kinetic type for people
 who do not know SQL; Parts 2 and 3 slow into the graph story. Names and numbers come from the repo:
 the Chinook reports, a real `querymem demo` run, and a playground screenshot.
 

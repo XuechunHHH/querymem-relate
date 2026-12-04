@@ -2,9 +2,9 @@
 
 **Proof-carrying memory for coding agents that migrate SQL.** On 60 real reports, plain `sqlglot.transpile` silently returns wrong rows for 13 and fails on 2. QueryMem fixes 10, explains the other 5, and breaks none. Every fix links to the engine runs that prove it. When a rule turns out wrong, one Cypher traversal finds every report that relied on it.
 
-[![ci](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-109%20passing-brightgreen) ![relate](https://img.shields.io/badge/Relate-1.5%20single%20file-blue) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
+[![ci](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-113%20passing-brightgreen) ![relate](https://img.shields.io/badge/Relate-1.5%20single%20file-blue) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
-> **Live, nothing to install:** [overview and 90 s video](https://xuechunhhh.github.io/querymem-relate/) · [playground: run your own query on SQLite and DuckDB in the browser](https://xuechunhhh.github.io/querymem-relate/play.html)
+> **Live, nothing to install:** [overview and 2:05 video](https://xuechunhhh.github.io/querymem-relate/) · [playground: run your own query on SQLite and DuckDB in the browser](https://xuechunhhh.github.io/querymem-relate/play.html)
 
 **[For judges](#for-judges)** · **[Try your own query](#try-your-own-query)** · **[Use it from an agent](#use-it-from-a-coding-agent)**
 
@@ -41,7 +41,7 @@ It runs in about 5 seconds, on a temp copy of the committed graph. The repo is n
 
 ## Try your own query
 
-**In the browser, nothing to install.** Open the [playground](https://xuechunhhh.github.io/querymem-relate/play.html):
+**In the browser, nothing to install.** Open the [playground](https://xuechunhhh.github.io/querymem-relate/play.html) and use "Try your own query":
 
 1. Pick an example.
 2. Change the highlighted value.
@@ -139,23 +139,17 @@ uv run querymem learn T-MOD-FRACTION --matcher node:Mod \
 
 The trap is `confirmed` only if the repro mismatches on two runs and the matcher fires on it. With `--query`, the matcher must also fire on that report, and the trap links to it with `LEARNED_FROM`. On the next `eval` the report moves to `explained`. A proposal that fails a check is kept as `unconfirmed`, with the reasons.
 
-## The animation
+## The videos
 
-`video/quarantine.py` reads a real `querymem demo` run and animates it; `video/scenes.md` is the scene plan. It needs cairo, pango, pkg-config, and ffmpeg (macOS: `brew install cairo pango pkgconf ffmpeg`):
+- **The 2:05 demo** on the [overview page](https://xuechunhhh.github.io/querymem-relate/) has three parts:
+  - the problem, in plain words
+  - one real report followed through the Relate graph
+  - a live recording of "Break a rule" in the playground
 
-```bash
-uv run --with manim manim -qh --media_dir video/media video/quarantine.py Quarantine
-```
+  Every name and number in it comes from the repo. Captions are burned in, and there is an `.srt` file. The voice is a local [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) model (Apache-2.0).
+- **The animation at the top** of this README is `video/quarantine.py`, rendered from a real `querymem demo` run.
 
-A narrated version of about 100 seconds, with captions and an `.srt` file, uses a local [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) voice (Apache-2.0). The script is `video/narration.py`:
-
-```bash
-uv run --no-project --with kokoro-onnx --with soundfile python video/narration.py
-uv run --with manim manim -qh --media_dir video/media video/quarantine.py Narrated
-uv run --no-project python video/mux.py   # writes Narrated-voiced.mp4
-```
-
-The presentation cut (Manim story, a live recording of the playground's "Break a rule", and the end card):
+To render the demo, install cairo, pango, pkg-config, and ffmpeg (macOS: `brew install cairo pango pkgconf ffmpeg`), then run:
 
 ```bash
 uv run --no-project --with kokoro-onnx --with soundfile python video/narration.py presentation
@@ -164,17 +158,29 @@ uv run --with manim manim -qh --media_dir video/media video/presentation.py Pres
 uv run --with manim manim -qh --media_dir video/media video/presentation.py EndCard
 node video/record_playground.mjs        # records the live playground in Chromium
 uv run --no-project python video/assemble.py
+uv run --with manim manim -qh --media_dir video/media video/quarantine.py Quarantine   # the README animation
 ```
 
-## Browser view
+## Website
 
-`docs/index.html` runs Relate in the browser (WebAssembly) on the same graph, in three real states: committed, after the counterexample and audit, and after the verified replacement. Every panel is a Cypher query, and the console lets you edit and run the blast-radius query yourself. To open it locally:
+Two pages, published from `docs/` to GitHub Pages on every push to main. Both run in the browser with nothing to install.
+
+- **[Overview](https://xuechunhhh.github.io/querymem-relate/)**:
+  - one report run live three ways
+  - the 2:05 video
+  - the graph story in three states: committed, after the counterexample and audit, and after the verified replacement
+- **[Playground](https://xuechunhhh.github.io/querymem-relate/play.html)**:
+  - **Try your own query**: run it on SQLite and DuckDB.
+  - **Break a rule**: audit a rule in the Relate graph and see every Cypher write.
+  - **Ask the graph**: plain questions, each answered by one Cypher query.
+
+The graph runs on Relate WASM. SQLite and the QueryMem converter run in Pyodide, and DuckDB runs in duckdb-wasm. To open the site locally:
 
 ```bash
 python3 -m http.server -d docs --bind 127.0.0.1 8000   # from the repo root, then open http://127.0.0.1:8000
 ```
 
-`uv run querymem export-web` regenerates `docs/graph.json` from the store.
+`uv run querymem export-web` regenerates `docs/graph.json` and the playground's files from the store.
 
 ## Use it from a coding agent
 
@@ -245,10 +251,10 @@ Trust comes only from `Run` nodes, never from the author:
 
 | Criterion | Where to look |
 |---|---|
-| Relate and connected context (30) | [How it uses Relate](#how-it-uses-relate). The blast radius is one traversal, through `USED`, `CONVERTS`, `HAS`, and `REVISES*1..`. Inspect `data/querymem.rl`, or run `uv run querymem why R-LIKE-ILIKE`. |
-| Functionality (25) | `uv run querymem demo`, and `uv run pytest` (99 tests). CI runs the full Chinook eval and the demo. |
-| Usefulness (20) | [Results on a real workload](#results-on-a-real-workload). The MCP tools let an agent check its own migrated SQL. |
-| Documentation (15) | This README, [check reference](docs/reference.md), [Postgres pair](docs/postgres.md), `workload/chinook/prepare.py` |
+| Relate and connected context (30) | [How it uses Relate](#how-it-uses-relate). The blast radius is one traversal, through `USED`, `CONVERTS`, `HAS`, and `REVISES*1..`. In the [playground](https://xuechunhhh.github.io/querymem-relate/play.html), "Break a rule" writes the test, runs, quarantine, and re-checks into Relate WASM, and shows each Cypher statement. You can also run `uv run querymem why R-LIKE-ILIKE`. |
+| Functionality (25) | The [playground](https://xuechunhhh.github.io/querymem-relate/play.html), `uv run querymem demo`, `uv run querymem try`, and `uv run pytest` (113 tests). CI runs the full Chinook and Sakila evals and the demo. |
+| Usefulness (20) | [Results on a real workload](#results-on-a-real-workload), including the [held-out Sakila run](#held-out-a-database-it-had-never-seen). The MCP tools let an agent check its own migrated SQL and teach the memory. |
+| Documentation (15) | This README, the [2:05 video](https://xuechunhhh.github.io/querymem-relate/), [check reference](docs/reference.md), [Postgres pair](docs/postgres.md), and `workload/*/prepare.py` |
 | Creativity (10) | Trust as a graph of engine runs, with counterexamples, quarantine, and verified replacement, instead of a static rule list |
 
 ## More
@@ -269,4 +275,4 @@ Trust comes only from `Run` nodes, never from the author:
 
 ## Where the data lives
 
-`data/querymem.rl`, committed to this repo. It is built in CI on Linux (the manual `build-artifacts` job), together with the eval reports, `docs/graph.json`, and `assets/demo.svg`, so every published number comes from one run. It holds the seeded knowledge for every pair and the Chinook conversions for both pairs. To rebuild it, run `uv run querymem seed`, then `uv run querymem eval workload/chinook` and `uv run querymem eval workload/chinook --from postgres`. If a local run changed it, `git checkout data/querymem.rl` restores it.
+`data/querymem.rl`, committed to this repo. It is built in CI on Linux (the manual `build-artifacts` job), together with the eval reports, `docs/graph.json`, the playground's files, and `assets/demo.svg`, so every published number comes from one run. It holds the seeded knowledge for every pair and the Chinook conversions for both pairs. To rebuild it, run `uv run querymem seed`, then `uv run querymem eval workload/chinook` and `uv run querymem eval workload/chinook --from postgres`. If a local run changed it, `git checkout data/querymem.rl` restores it.
