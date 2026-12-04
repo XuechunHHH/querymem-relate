@@ -5,61 +5,69 @@ WEBVTT
 Every company runs on reports. Sales. Customers. Revenue.
 
 2
-00:00:04.090 --> 00:00:08.122
+00:00:04.083 --> 00:00:08.115
 Behind every report is a database query, written in SQL.
 
 3
-00:00:08.372 --> 00:00:15.775
-Companies keep moving those queries to faster databases. And now AI agents rewrite them for us. In minutes.
+00:00:08.365 --> 00:00:14.189
+Teams move those queries to faster databases, and AI agents now rewrite them in minutes.
 
 4
-00:00:16.022 --> 00:00:17.238
+00:00:14.432 --> 00:00:15.648
 Here's the catch.
 
 5
-00:00:17.488 --> 00:00:22.096
+00:00:15.882 --> 00:00:20.490
 The query still runs. No error. No warning. And it gives a different answer.
 
 6
-00:00:22.346 --> 00:00:29.599
-On a real test database, plain translation returned wrong rows for 13 of 60 reports. Silently.
+00:00:20.732 --> 00:00:26.940
+On a real test database, plain translation got 13 of 60 reports wrong. Silently.
 
 7
-00:00:29.849 --> 00:00:32.367
+00:00:27.182 --> 00:00:29.699
 So how do you trust an agent's rewrite?
 
 8
-00:00:32.617 --> 00:00:37.630
-Meet QueryMem: memory for coding agents, stored as a graph in Relate.
+00:00:29.949 --> 00:00:36.541
+Meet QueryMem: memory for coding agents, kept in Relate. One small graph file. No server.
 
 9
-00:00:37.880 --> 00:00:48.675
-When QueryMem learns a fix, like rewriting LIKE as ILIKE, it does not just remember it. It proves it: tests that run on both databases, linked to the rule.
+00:00:36.783 --> 00:00:41.263
+One real report in it: customers whose last name starts with g.
 
 10
-00:00:48.925 --> 00:00:52.295
-Every conversion it makes links back to the rules it used.
+00:00:41.499 --> 00:00:48.241
+Converting it adds a Conversion node, linked to the report and to the rule it used: LIKE becomes ILIKE.
 
 11
-00:00:52.545 --> 00:00:56.897
-Now one accented letter breaks the rule. QueryMem quarantines it.
+00:00:48.483 --> 00:00:53.880
+The rule's proof is Test nodes, each with Run nodes on SQLite and DuckDB.
 
 12
-00:00:57.147 --> 00:01:02.246
-Which reports relied on it? One graph traversal answers that. Three of four.
+00:00:54.116 --> 00:00:58.873
+A new test, a capital E with an accent, fails. The rule is quarantined.
 
 13
-00:01:02.496 --> 00:01:10.816
-A fix must pass every test the old rule had, the counterexample included. Then the three reports are checked again, and they match.
+00:00:59.116 --> 00:01:05.729
+Who relied on it? One Cypher query along the USED edges: four reports, in under a millisecond.
 
 14
-00:01:11.066 --> 00:01:15.567
-Across 60 reports: 10 fixed, 5 explained, none broken.
+00:01:05.966 --> 00:01:13.113
+Each is checked again. A new Conversion revises the old one, so the history stays in the graph. Three now break.
 
 15
-00:01:15.817 --> 00:01:22.281
-Try it in your browser. Pick a query, change one value, run it on both engines. Nothing to install.
+00:01:13.349 --> 00:01:19.621
+A replacement must pass every old test, the counterexample too. It does. The three match again.
 
 16
-00:01:22.517 --> 00:01:26.357
+00:01:19.866 --> 00:01:24.367
+Across 60 reports: 10 fixed, 5 explained, none broken.
+
+17
+00:01:24.616 --> 00:01:31.080
+Try it in your browser. Pick a query, change one value, run it on both engines. Nothing to install.
+
+18
+00:01:31.330 --> 00:01:35.170
 QueryMem on Relate. Memory your agent can check.

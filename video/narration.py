@@ -33,22 +33,28 @@ LINES = {
 PRESENTATION = {
     "h1": ("Every company runs on reports. Sales. Customers. Revenue.", 1.15),
     "h2": ("Behind every report is a database query, written in SQL.", 1.15),
-    "h3": ("Companies keep moving those queries to faster databases. And now AI agents rewrite them for us. In minutes.", 1.15),
+    "h3": ("Teams move those queries to faster databases, and AI agents now rewrite them in minutes.", 1.15),
     "h4": ("Here's the catch.", 1.0),
     "h5": ("The query still runs. No error. No warning. And it gives a different answer.", 1.1),
-    "h6": ("On a real test database, plain translation returned wrong rows for 13 of 60 reports. Silently.", 1.1),
+    "h6": ("On a real test database, plain translation got 13 of 60 reports wrong. Silently.", 1.1),
     "h7": ("So how do you trust an agent's rewrite?", 1.0),
-    "t1": ("Meet QueryMem: memory for coding agents, stored as a graph in Relate.", 1.0),
-    "t2": ("When QueryMem learns a fix, like rewriting LIKE as ILIKE, it does not just remember it. It proves it: tests that run on both databases, linked to the rule.", 1.05),
-    "t3": ("Every conversion it makes links back to the rules it used.", 1.05),
-    "t4": ("Now one accented letter breaks the rule. QueryMem quarantines it.", 1.05),
-    "t5": ("Which reports relied on it? One graph traversal answers that. Three of four.", 1.05),
-    "t6": ("A fix must pass every test the old rule had, the counterexample included. Then the three reports are checked again, and they match.", 1.05),
+    "r1": ("Meet QueryMem: memory for coding agents, kept in Relate. One small graph file. No server.", 1.05,
+           "Meet Query Mem: memory for coding agents, kept in Relate. One small graph file. No server."),
+    "r2": ("One real report in it: customers whose last name starts with g.", 1.05),
+    "r3": ("Converting it adds a Conversion node, linked to the report and to the rule it used: LIKE becomes ILIKE.", 1.05,
+           "Converting it adds a Conversion node, linked to the report and to the rule it used: LIKE becomes eye-like."),
+    "r4": ("The rule's proof is Test nodes, each with Run nodes on SQLite and DuckDB.", 1.05),
+    "r5": ("A new test, a capital E with an accent, fails. The rule is quarantined.", 1.05),
+    "r6": ("Who relied on it? One Cypher query along the USED edges: four reports, in under a millisecond.", 1.05),
+    "r7": ("Each is checked again. A new Conversion revises the old one, so the history stays in the graph. Three now break.", 1.05),
+    "r8": ("A replacement must pass every old test, the counterexample too. It does. The three match again.", 1.05),
     "t7": ("Across 60 reports: 10 fixed, 5 explained, none broken.", 1.0),
     "c1": ("Try it in your browser. Pick a query, change one value, run it on both engines. Nothing to install.", 1.05),
-    "c2": ("QueryMem on Relate. Memory your agent can check.", 0.95),
+    "c2": ("QueryMem on Relate. Memory your agent can check.", 0.95, "Query Mem on Relate. Memory your agent can check."),
 }
 
+# Each entry is (caption, speed) or (caption, speed, spoken): spoken is what the voice reads when the
+# caption's spelling would be misread (ILIKE is not "I like").
 SCRIPTS = {"narrated": {k: (v, 1.05) for k, v in LINES.items()}, "presentation": PRESENTATION}
 VOICE = "am_michael"
 
@@ -78,8 +84,9 @@ def main() -> None:
     out = Path(__file__).parent / "audio" / script
     out.mkdir(parents=True, exist_ok=True)
     total = 0.0
-    for key, (line, speed) in SCRIPTS[script].items():
-        samples, rate = tts.create(line, voice=VOICE, speed=speed, lang="en-us")
+    for key, entry in SCRIPTS[script].items():
+        line, speed, spoken = (*entry, entry[0])[:3]
+        samples, rate = tts.create(spoken, voice=VOICE, speed=speed, lang="en-us")
         sf.write(out / f"{key}.wav", samples, rate)
         total += len(samples) / rate
     print(f"wrote {len(SCRIPTS[script])} clips to {out}, {total:.1f} s of speech", flush=True)
