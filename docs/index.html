@@ -5,36 +5,44 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>QueryMem on Relate: browser view</title>
 <link rel="stylesheet" href="style.css">
+<link rel="modulepreload" href="vendor/relate-wasm-1.5.0/relate.js">
 </head>
 <body>
 <header>
   <h1>QueryMem on Relate</h1>
-  <p class="pitch">Proof-carrying memory for coding agents that migrate SQL. Every rule, trap, and gate links to the engine runs that prove it. Every conversion links to the rules it used. This page runs <strong>Relate in your browser (WebAssembly)</strong> on the same graph the CLI uses, and every table below is a Cypher query you can edit.</p>
+  <p class="pitch">Memory for coding agents that move report and analytics queries to DuckDB. Each rule links to the engine runs that prove it, and every panel below is a Cypher query on Relate, running in your browser.</p>
+  <p id="hero" class="hero"></p>
   <div id="results" class="results"></div>
+  <p class="playrow"><button id="play" class="primary" aria-pressed="false" disabled>▶ Play the story</button> <span class="muted">Walks the three states with captions. Esc stops it.</span></p>
 </header>
 
 <main>
-  <section class="snapshots" aria-label="Graph state">
-    <span class="label">Graph state</span>
-    <button data-snap="committed" class="active">1. Committed graph</button>
-    <button data-snap="after_audit">2. After counterexample + audit</button>
-    <button data-snap="after_replacement">3. After verified replacement</button>
-    <span id="loadinfo" class="muted"></span>
+  <section id="steps" aria-label="Story steps">
+    <div class="stepper" role="group" aria-label="Graph state">
+      <button data-snap="committed" class="active" aria-pressed="true" disabled>① Trusted rule</button>
+      <span class="sep" aria-hidden="true">→</span>
+      <button data-snap="after_audit" aria-pressed="false" disabled>② Counterexample quarantines it</button>
+      <span class="sep" aria-hidden="true">→</span>
+      <button data-snap="after_replacement" aria-pressed="false" disabled>③ Verified replacement restores it</button>
+    </div>
+    <p id="caption" class="caption" aria-live="polite" hidden></p>
+    <p class="snapnote"><span id="snaptext"></span> <button id="next" disabled>Next step →</button></p>
+    <p id="loadinfo" class="muted small"></p>
   </section>
-  <p id="snapnote" class="snapnote"></p>
 
   <div class="layout">
     <nav id="knowledge" aria-label="Knowledge"></nav>
-    <section id="detail" aria-live="polite"><p class="muted">Loading Relate WebAssembly…</p></section>
+    <section id="detail" aria-live="polite"><p class="muted">Loading…</p></section>
   </div>
 
-  <section class="console" aria-label="Cypher console">
-    <h2>Cypher console</h2>
-    <p class="muted">Runs on the in-browser Relate graph for the selected state. Try the blast radius, or anything else.</p>
-    <textarea id="cypher" spellcheck="false" rows="6"></textarea>
+  <section class="console" aria-labelledby="console-h">
+    <h2 id="console-h">Cypher console</h2>
+    <p class="muted">Runs on the in-browser Relate graph for the selected state. Pick a preset or write your own. Ctrl+Enter or Cmd+Enter runs it.</p>
+    <div id="presets" class="presets"></div>
+    <textarea id="cypher" spellcheck="false" rows="10" aria-label="Cypher query"></textarea>
     <div class="row">
-      <label>$rule <input id="ruleparam" value="R-LIKE-ILIKE"></label>
-      <button id="run">Run</button>
+      <label>$rule and $id <input id="ruleparam" value="R-LIKE-ILIKE"></label>
+      <button id="run" disabled>Run</button>
       <span id="timing" class="muted"></span>
     </div>
     <div id="out"></div>
@@ -43,7 +51,8 @@
 
 <footer>
   Data: <code>data/querymem.rl</code>, exported by <code>querymem export-web</code>. The workload is the public
-  <a href="https://github.com/lerocha/chinook-database">Chinook</a> database. Engine: <code>@relate/relate-wasm@1.5.0</code>.
+  <a href="https://github.com/lerocha/chinook-database">Chinook</a> database. Engine: <code>@relate/relate-wasm@1.5.0</code>
+  (Apache-2.0), served from <code>docs/vendor/</code>.
 </footer>
 <script type="module" src="app.js"></script>
 </body>
