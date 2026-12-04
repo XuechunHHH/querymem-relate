@@ -36,6 +36,8 @@ SOURCE_ERROR = "SOURCE_ERROR"
 TARGET_ERROR = "TARGET_ERROR"
 
 FLOAT_DIGITS = 15  # a double carries 15 to 17 significant digits; 15 always round-trips
+REL_TOL = decimal.Decimal(10) ** (1 - FLOAT_DIGITS)
+COARSE_DIGITS = 10  # _coarse groups numbers this coarsely, so close values share a group
 
 
 class JsonText(str):
@@ -76,9 +78,9 @@ def _canon(d: decimal.Decimal) -> decimal.Decimal:
         return d.normalize()
 
 
-def _round(d: decimal.Decimal) -> decimal.Decimal:
+def _round(d: decimal.Decimal, digits: int = FLOAT_DIGITS) -> decimal.Decimal:
     with decimal.localcontext() as ctx:
-        ctx.prec = FLOAT_DIGITS
+        ctx.prec = digits
         return _canon(+d)
 
 
@@ -172,20 +174,28 @@ def cells_equal(a: Any, b: Any) -> bool:
         if not (isinstance(a, num) and isinstance(b, num)):
             return False
         if isinstance(a, Approx) and isinstance(b, Approx):
-            return _round(a.value) == _round(b.value)
+            return _close(a.value, b.value)
         exact, approx = (b, a.value) if isinstance(a, Approx) else (a, b.value)
         if exact == exact.to_integral_value():
             return approx == exact  # an integer must survive exactly
-        return _round(approx) == _round(exact)
+        return _close(approx, exact)
     return a == b
+
+
+def _close(x: decimal.Decimal, y: decimal.Decimal) -> bool:
+    """Equal to FLOAT_DIGITS significant digits, as a relative difference, so two doubles one unit
+    apart in the last place are equal even where rounding each would split them (…385 and …386)."""
+    return x == y or abs(x - y) <= REL_TOL * max(abs(x), abs(y))
 
 
 def _coarse(cell: Any) -> tuple:
     """A grouping key that equal cells always share, even when one side is Approx."""
+    # Two close values can still round apart here (a 1e-14 change can cross a 10-digit rounding
+    # boundary), which fails safe as a false mismatch.
     if isinstance(cell, Approx):
-        return ("n", str(_round(cell.value)))
+        return ("n", str(_round(cell.value, COARSE_DIGITS)))
     if isinstance(cell, decimal.Decimal):
-        return ("n", str(_round(cell)))
+        return ("n", str(_round(cell, COARSE_DIGITS)))
     return (type(cell).__name__, repr(cell))
 
 
@@ -291,3 +301,31 @@ def jsonable(v: Any) -> Any:
     if isinstance(v, dict):
         return {k: jsonable(x) for k, x in v.items()}
     return v
+
+
+def only_ties(full: list[tuple], width: int, keys: list[int], target_rows: list[tuple], strict: bool = False) -> bool:
+    """True if `target_rows` is a valid answer to an ORDER BY query whose rows tie on the sort keys.
+
+    `full` is the source engine's result of the same query without LIMIT, with the sort keys as
+    extra columns (convert.tie_probe), so its rows come in sort order. The target answer is valid
+    if, group of equal keys by group, it holds the same rows in any order, and a LIMIT may cut the
+    last group it reaches. Then the engines differ only in which tied rows they kept, or in what
+    order, and SQL allows both."""
+    full = [tuple(normalize_value(c, strict) for c in r) for r in full]
+    rows = [tuple(normalize_value(c, strict) for c in r) for r in target_rows]
+    groups: list[tuple[tuple, list[tuple]]] = []
+    for r in full:
+        k = tuple(r[i] for i in keys)
+        if groups and _row_equal(groups[-1][0], k):
+            groups[-1][1].append(r[:width])
+        else:
+            groups.append((k, [r[:width]]))
+    pos = 0
+    for _, group in groups:
+        if pos == len(rows):
+            break
+        chunk = rows[pos:pos + len(group)]
+        if not _multiset_equal(chunk, group):  # every row of the chunk is one of the group's
+            return False
+        pos += len(chunk)
+    return pos == len(rows)

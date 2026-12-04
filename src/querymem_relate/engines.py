@@ -509,11 +509,13 @@ def _run(conn, sql: str, dialect: str, budget: Budget) -> list[tuple]:
 
 
 @contextmanager
-def executors(source: str, target: str, setup: str = "", check_timeout: float | None = None) -> Iterator[tuple[Executor, Executor]]:
+def executors(source: str, target: str, setup: str = "", check_timeout: float | None = None,
+              target_setup: str | None = None) -> Iterator[tuple[Executor, Executor]]:
     """Yield (source_exec, target_exec), each with `setup` already run. Connections close and the
     Postgres schema is dropped when the block exits.
 
-    `setup` is in the source dialect. The target gets the sqlglot transpile of it.
+    `setup` is in the source dialect. The target gets the sqlglot transpile of it, or
+    `target_setup` when a workload brings its own target schema (a migration's schema choice).
     Raises EngineError if an engine cannot start, and SetupError if setup fails.
     """
     src_engine, tgt_engine = ENGINES[source], ENGINES[target]
@@ -526,9 +528,12 @@ def executors(source: str, target: str, setup: str = "", check_timeout: float | 
             except Exception as e:  # noqa: BLE001
                 raise SetupError(f"setup failed on {source}: {sanitize(e)}", source) from None
             try:
-                for stmt in sqlglot.transpile(setup, read=source, write=target):
-                    if stmt.strip():  # `;;` transpiles to an empty statement
-                        _execute(t, stmt, target, budget)
+                if target_setup is not None:
+                    _run(t, target_setup, target, budget)
+                else:
+                    for stmt in sqlglot.transpile(setup, read=source, write=target):
+                        if stmt.strip():  # `;;` transpiles to an empty statement
+                            _execute(t, stmt, target, budget)
             except Exception as e:  # noqa: BLE001
                 raise SetupError(f"setup failed on {target} after transpile: {sanitize(e)}", target) from None
         yield (lambda sql: _run(s, sql, source, budget)), (lambda sql: _run(t, sql, target, budget))

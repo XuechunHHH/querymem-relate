@@ -20,8 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from querymem_relate import engines, graph
-from querymem_relate.convert import convert, parse
-from querymem_relate.differential import MISMATCH, PASS, SOURCE_ERROR, TARGET_ERROR, DiffResult, differential_check
+from querymem_relate.convert import convert, parse, tie_probe
+from querymem_relate.differential import MISMATCH, PASS, SOURCE_ERROR, TARGET_ERROR, DiffResult, differential_check, only_ties
 from querymem_relate.knowledge import Pair
 
 SUFFIX = {"sqlite": "sqlite", "postgres": "pg"}
@@ -42,6 +42,17 @@ def fixture(workload: Path, source: str) -> Path:
 def read_fixture(workload: Path, source: str) -> str:
     f = fixture(workload, source)
     return gzip.decompress(f.read_bytes()).decode("utf-8") if f.suffix == ".gz" else f.read_text()
+
+
+def read_target_fixture(workload: Path, target: str) -> str | None:
+    """The workload's own schema and data for the target (`<dir>.<target>.sql[.gz]`), or None to
+    transpile the source fixture. A migration chooses target types; Spider's are derived from the data."""
+    w = Path(workload).resolve()
+    plain = w / f"{w.name}.{target}.sql"
+    for f in (plain, plain.with_name(plain.name + ".gz")):
+        if f.is_file():
+            return gzip.decompress(f.read_bytes()).decode("utf-8") if f.suffix == ".gz" else f.read_text()
+    return None
 
 
 @dataclass
@@ -131,6 +142,19 @@ def resolve_path(path: str, store: Path) -> Path:
     return _root(store) / p
 
 
+def _ties(src, sql: str, pair: Pair, result: DiffResult) -> bool:
+    """True if a MISMATCH is only ties under ORDER BY (differential.only_ties)."""
+    probe = tie_probe(sql, pair.source)
+    # Same row count first: only_ties checks which rows, and an empty answer is a prefix of anything.
+    if probe is None or not isinstance(result.target, list) or len(result.target) != len(result.source):
+        return False
+    try:
+        full = src(probe[0])
+    except Exception:  # noqa: BLE001 - no probe, no tie verdict
+        return False
+    return only_ties(full, probe[1], probe[2], result.target, pair.strict_types)
+
+
 def run(workload: Path, pair: Pair, store: Path = graph.DEFAULT_STORE, *, record: bool = True) -> dict:
     """Run the workload. With `record`, write the workload, its queries, and one conversion per
     query to the graph, replacing the previous eval's conversions for this pair (LLD-04)."""
@@ -151,18 +175,25 @@ def run(workload: Path, pair: Pair, store: Path = graph.DEFAULT_STORE, *, record
     rows = []
     # One loaded session for the whole workload, with a budget sized for every query.
     budget = engines.CHECK_TIMEOUT_S * (2 * len(queries) + 1)
-    with engines.executors(pair.source, pair.target, setup, check_timeout=budget) as (src, tgt):
+    target_setup = read_target_fixture(workload, pair.target)
+    with engines.executors(pair.source, pair.target, setup, check_timeout=budget, target_setup=target_setup) as (src, tgt):
         for q in queries:
             conv = convert(q.sql, pair, ddl, rules=trusted, traps=learned)
-            traps = [t for t in conv.traps if status.get(t) == "confirmed"]
-            gates = [g for g in conv.gates if status.get(g) == "confirmed"]
+            # With a target fixture, the setup is not converted, so what its DDL matched does not apply.
+            skip = set(conv.from_setup) if target_setup is not None else set()
+            traps = [t for t in conv.traps if status.get(t) == "confirmed" and t not in skip]
+            gates = [g for g in conv.gates if status.get(g) == "confirmed" and g not in skip]
             kw = {"order_keys": conv.order_keys, "strict": pair.strict_types}
             plain = differential_check(src, tgt, q.sql, conv.naive_sql, **kw)
             ours = differential_check(src, tgt, q.sql, conv.target_sql, **kw)
+            ties = [r for r in (plain, ours) if r.verdict == MISMATCH and _ties(src, q.sql, pair, r)]
+            for r in ties:
+                r.verdict = PASS  # the engines kept different tied rows; both answers are valid
             rows.append({
                 "name": q.name,
                 "intent": q.intent,
                 "bucket": bucket(plain, ours, conv.rules, traps, gates),
+                **({"ties": True} if ties else {}),
                 "plain": plain.verdict,
                 "querymem": ours.verdict,
                 "rules": conv.rules,
