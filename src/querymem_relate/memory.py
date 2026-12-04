@@ -16,6 +16,7 @@ from querymem_relate import engines, graph, workload
 from querymem_relate.convert import convert
 from querymem_relate.differential import PASS, differential_check
 from querymem_relate.knowledge import PAIRS, Pair, Rule, Test
+from querymem_relate.knowledge.learned import learned_trap
 from querymem_relate.knowledge.template import template_rule
 from querymem_relate.seed import _diff
 
@@ -48,6 +49,63 @@ def trusted_rules(conn, pair: Pair) -> list[Rule]:
     return rules
 
 
+def known_traps(conn, pair: Pair) -> list:
+    """Learned traps from the graph, to pass to convert() next to the pair's code traps."""
+    return [learned_trap(t["id"], t["summary"], t["matcher"], t["repro"] or "") for t in graph.learned_traps(conn, pair.source, pair.target)]
+
+
+def learn_trap(
+    store: Path, trap_id: str, pair_name: str, matcher: str, repro: str, summary: str, *,
+    query_id: str | None = None, setup: str = "",
+) -> dict:
+    """Verify a proposed trap and record it. It is confirmed only if the engines disagree on the
+    repro twice (a flake check), the matcher fires on the repro, and, when it is learned from a
+    workload query, the matcher also fires on that query. A rejected proposal is recorded too, so
+    the attempt stays visible."""
+    pair = PAIRS[pair_name]
+    trap = learned_trap(trap_id, summary, matcher, repro, setup)
+    conn = graph.connect(store)
+    try:
+        if conn.execute("MATCH (k {id: $id}) RETURN count(k) AS n", {"id": trap_id}).data()[0]["n"]:
+            raise ValueError(f"an item named {trap_id} already exists")
+        versions = engines.engine_versions(pair.source, pair.target)
+        at = _now()
+        conv = convert(repro, pair, setup, traps=[trap])
+        runs = [_diff(pair, Test(repro, setup), conv.target_sql) for _ in range(2)]
+        reasons = []
+        if not all(r.verdict == "MISMATCH" for r in runs):
+            reasons.append(f"the engines do not disagree on the repro twice ({[r.verdict for r in runs]})")
+        if trap_id not in conv.traps:
+            reasons.append("the matcher does not fire on the repro")
+        source = None
+        if query_id:
+            q = conn.execute(
+                "MATCH (q:Query {id: $q})<-[:HAS]-(w:Workload) OPTIONAL MATCH (c:Conversion {status: 'current'})-[:CONVERTS]->(q) "
+                "RETURN q.sql AS sql, w.path AS path, c.id AS conversion, c.verdict AS verdict",
+                {"q": query_id},
+            ).data()
+            if not q:
+                raise ValueError(f"no workload query {query_id}")
+            source = q[0]
+            ddl = workload.ddl_only(workload.fixture(workload.resolve_path(source["path"], store), pair).read_text(), pair.source)
+            if trap_id not in convert(source["sql"], pair, ddl, traps=[trap]).traps:
+                reasons.append(f"the matcher does not fire on {query_id}")
+        status = "confirmed" if not reasons else "unconfirmed"
+        graph.add_dialect(conn, pair.source)
+        graph.add_dialect(conn, pair.target)
+        graph.add_knowledge(conn, "Trap", trap_id, summary, status, pair.source, pair.target, origin="learned", matcher=matcher)
+        tid = f"{trap_id}#0"
+        graph.add_test(conn, trap_id, tid, repro, setup, conv.target_sql, origin="learned")
+        for r in runs:
+            graph.add_run(conn, tid, "converted", r.verdict, r.source, r.target, versions, at)
+        if source and source["conversion"] and status == "confirmed":
+            graph.learned_from(conn, trap_id, source["conversion"])
+        return {"trap": trap_id, "status": status, "reasons": reasons, "runs": [r.verdict for r in runs],
+                "learned_from": source["conversion"] if source else None}
+    finally:
+        conn.close()
+
+
 def _all_tests(conn, rule: Rule, rule_id: str) -> list[tuple[str, Test]]:
     code = [(f"{rule_id}#{i}", t) for i, t in enumerate(rule.tests)]
     stored = [(t["id"], Test(t["sql"], t["setup"])) for t in graph.tests_of(conn, rule_id) if t["origin"] != "seed"]
@@ -66,7 +124,7 @@ def _recheck(conn, store: Path, pair: Pair, items: list[dict], rules: list[Rule]
         ddl = workload.ddl_only(setup, pair.source)
         with engines.executors(pair.source, pair.target, setup, check_timeout=engines.CHECK_TIMEOUT_S * (len(group) + 1)) as (src, tgt):
             for u in group:
-                conv = convert(u["sql"], pair, ddl, rules=rules)
+                conv = convert(u["sql"], pair, ddl, rules=rules, traps=known_traps(conn, pair))
                 d = differential_check(src, tgt, u["sql"], conv.target_sql, order_keys=conv.order_keys, strict=pair.strict_types)
                 hits = [t for t in conv.traps + conv.gates if status.get(t) == "confirmed"]
                 new_id = f"{u['query_id']}@{at}#{uuid.uuid4().hex[:8]}"
