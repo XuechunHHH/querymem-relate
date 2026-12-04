@@ -6,9 +6,9 @@
 
 **[Demo video (TBD)](#)** · **[Browser view](#browser-view)** · **[For judges](#for-judges)** · **[Use it from an agent](#use-it-from-a-coding-agent)**
 
-![querymem demo: a counterexample quarantines a rule, the blast radius shows 3 broken reports, a verified replacement restores them](assets/demo.svg)
+![A counterexample quarantines a trusted rule, the graph lights up the 3 reports it broke, and a verified replacement turns them green again](assets/quarantine.gif)
 
-<sub>Generated from a real `querymem demo` run by `assets/make_demo_svg.py`.</sub>
+<sub>Rendered with [Manim](https://www.manim.community/) by `video/quarantine.py` from a real `querymem demo` run. The same run in a terminal: [assets/demo.svg](assets/demo.svg).</sub>
 
 ## Try it in one command
 
@@ -97,6 +97,14 @@ uv run querymem learn T-MOD-FRACTION --matcher node:Mod \
 ```
 
 The trap is `confirmed` only if the repro mismatches on two runs and the matcher fires on it. With `--query`, the matcher must also fire on that report, and the trap links to it with `LEARNED_FROM`. On the next `eval` the report moves to `explained`. A proposal that fails a check is kept as `unconfirmed`, with the reasons.
+
+## The animation
+
+`video/quarantine.py` reads a real `querymem demo` run and animates it; `video/scenes.md` is the scene plan. It needs cairo, pango, pkg-config, and ffmpeg (macOS: `brew install cairo pango pkgconf ffmpeg`):
+
+```bash
+uv run --with manim manim -qh --media_dir video/media video/quarantine.py Quarantine
+```
 
 ## Browser view
 
