@@ -3,84 +3,126 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>QueryMem on Relate: browser view</title>
 <link rel="stylesheet" href="style.css">
 <link rel="modulepreload" href="vendor/relate-wasm-1.5.0/relate.js">
 </head>
 <body>
-<header>
-  <h1>QueryMem on Relate</h1>
-  <p class="pitch">Memory for coding agents that move report and analytics queries to DuckDB. Each rule links to the engine runs that prove it, and every panel below is a Cypher query on Relate, running in your browser.</p>
-  <p id="hero" class="hero"></p>
-  <div id="results" class="results"></div>
-  <p class="playrow"><button id="play" class="primary" aria-pressed="false" disabled>▶ Play the story</button> <span class="muted">Walks the three states with captions. Esc stops it.</span></p>
+<header class="top">
+  <div class="wrap topbar">
+    <a class="mark" href="#">querymem <span>on Relate</span></a>
+    <nav class="toplinks" aria-label="Sections">
+      <a href="#try">Try it</a>
+      <a href="#story">Story</a>
+      <a href="#console">Cypher</a>
+    </nav>
+    <span class="ver">relate-wasm 1.5.0</span>
+  </div>
 </header>
 
 <main>
-  <section id="try" class="try" aria-labelledby="try-h">
-    <h2 id="try-h">Try your own query</h2>
-    <p class="muted lede">SQLite, DuckDB, and the QueryMem converter run here in your browser, on the public Chinook music-store database. Nothing to install.</p>
-    <ol class="trysteps">
-      <li>
-        <h3><span class="n">1</span> Pick an example</h3>
-        <div id="ex-list" class="exlist" role="group" aria-label="Examples"></div>
-        <p id="ex-shows" class="shows"></p>
-      </li>
-      <li>
-        <h3><span class="n">2</span> Change the highlighted value</h3>
-        <div id="ex-sql" class="sqlline"></div>
-        <p id="ex-try" class="muted small"></p>
-        <details id="free"><summary>Or edit the whole query</summary>
-          <textarea id="free-sql" rows="4" spellcheck="false" aria-label="Your SQLite query"></textarea>
-          <p class="muted small">Any SQLite query on Chinook's tables: Artist, Album, Track, Genre, MediaType, Customer, Employee, Invoice, InvoiceLine, Playlist, PlaylistTrack. Ctrl+Enter or Cmd+Enter runs it.</p>
-        </details>
-      </li>
-      <li>
-        <h3><span class="n">3</span> Run it</h3>
-        <p class="runrow"><button id="run-check" class="primary" disabled>Run on both engines</button> <span id="engine-status" class="muted small" aria-live="polite"></span></p>
-        <p class="muted small">QueryMem uses the rules trusted in graph state <strong id="play-state"></strong>. Change the state in the story below and run again.</p>
-      </li>
-      <li>
-        <h3><span class="n">4</span> Read the result</h3>
-        <div id="check-out" aria-live="polite"></div>
-      </li>
-    </ol>
+  <section class="hero wrap" aria-labelledby="hero-h">
+    <h1 id="hero-h">Same query.<br>Different rows.</h1>
+    <p class="sub">QueryMem is memory for coding agents that move report queries to DuckDB. Each rule links to the engine runs that prove it, stored in a Relate graph.</p>
+    <p id="hero" class="claim"></p>
+    <p class="actions"><a class="btn primary" href="#try">Try your own query</a> <button id="play" class="btn" aria-pressed="false" disabled>▶ Play the story</button></p>
+
+    <div class="win hero-win" id="example">
+      <div class="win-bar">
+        <span class="win-title">querymem · one report, three runs · chinook</span>
+        <span id="hero-badge" class="badge" data-state="busy">loading</span>
+      </div>
+      <div class="win-line"><span class="ps">sqlite&gt;</span> <code id="hero-sql"></code></div>
+      <div id="hero-cols" aria-live="polite"></div>
+      <p id="hero-note" class="win-foot"></p>
+    </div>
+    <div id="results" class="results"></div>
   </section>
 
-  <h2 class="storyhead">The story in the graph</h2>
-  <section id="steps" aria-label="Story steps">
-    <div class="stepper" role="group" aria-label="Graph state">
-      <button data-snap="committed" class="active" aria-pressed="true" disabled>① Trusted rule</button>
-      <span class="sep" aria-hidden="true">→</span>
-      <button data-snap="after_audit" aria-pressed="false" disabled>② Counterexample quarantines it</button>
-      <span class="sep" aria-hidden="true">→</span>
-      <button data-snap="after_replacement" aria-pressed="false" disabled>③ Verified replacement restores it</button>
+  <section id="try" class="section wrap" aria-labelledby="try-h">
+    <p class="eyebrow">Try it</p>
+    <h2 id="try-h">Run your own query on both engines.</h2>
+    <p class="lede">SQLite, DuckDB, and the QueryMem converter run in this page, on the public Chinook music-store database. Nothing is sent anywhere.</p>
+
+    <div class="win play-win">
+      <div class="win-bar">
+        <span class="win-title">querymem · sqlite → duckdb · wasm · chinook</span>
+        <span id="engine-badge" class="badge" data-state="busy">loading</span>
+      </div>
+      <ol class="trysteps">
+        <li>
+          <h3><span class="n">1</span> Pick an example</h3>
+          <div class="chiprow"><span class="try-label" aria-hidden="true">try:</span><div id="ex-list" class="exlist" role="group" aria-label="Examples"></div></div>
+          <p id="ex-shows" class="shows"></p>
+        </li>
+        <li>
+          <h3><span class="n">2</span> Change the highlighted value</h3>
+          <div class="sqlline"><span class="ps" aria-hidden="true">sqlite&gt;</span> <span id="ex-sql"></span></div>
+          <p id="ex-try" class="muted small"></p>
+          <details id="free"><summary>Or edit the whole query</summary>
+            <textarea id="free-sql" rows="4" spellcheck="false" aria-label="Your SQLite query"></textarea>
+            <p class="muted small">Any SQLite query on Chinook's tables: Artist, Album, Track, Genre, MediaType, Customer, Employee, Invoice, InvoiceLine, Playlist, PlaylistTrack. Ctrl+Enter or Cmd+Enter runs it.</p>
+          </details>
+        </li>
+        <li>
+          <h3><span class="n">3</span> Run it</h3>
+          <p class="runrow"><button id="run-check" class="btn primary" disabled>Run on both engines ▶</button> <span id="engine-status" class="muted small" aria-live="polite"></span></p>
+          <p class="muted small">QueryMem uses the rules trusted in graph state <strong id="play-state"></strong>. Change the state in the story below and run again.</p>
+        </li>
+        <li>
+          <h3><span class="n">4</span> Read the result</h3>
+          <div id="check-out" aria-live="polite"></div>
+        </li>
+      </ol>
     </div>
-    <p id="caption" class="caption" aria-live="polite" hidden></p>
-    <p class="snapnote"><span id="snaptext"></span> <button id="next" disabled>Next step →</button></p>
-    <p id="loadinfo" class="muted small"></p>
   </section>
 
-  <div class="layout">
-    <nav id="knowledge" aria-label="Knowledge"></nav>
-    <section id="detail" aria-live="polite"><p class="muted">Loading…</p></section>
-  </div>
+  <section id="story" class="section wrap" aria-labelledby="story-h">
+    <p class="eyebrow">The story</p>
+    <h2 id="story-h">One rule, three graph states.</h2>
+    <p class="lede">A trusted rule meets a counterexample, gets quarantined, and a verified replacement takes its place. Every panel is a Cypher query on Relate, in your browser.</p>
 
-  <section class="console" aria-labelledby="console-h">
-    <h2 id="console-h">Cypher console</h2>
-    <p class="muted">Runs on the in-browser Relate graph for the selected state. Pick a preset or write your own. Ctrl+Enter or Cmd+Enter runs it.</p>
-    <div id="presets" class="presets"></div>
-    <textarea id="cypher" spellcheck="false" rows="10" aria-label="Cypher query"></textarea>
-    <div class="row">
-      <label>$rule and $id <input id="ruleparam" value="R-LIKE-ILIKE"></label>
-      <button id="run" disabled>Run</button>
-      <span id="timing" class="muted"></span>
+    <div class="win story-win" id="steps">
+      <div class="win-bar">
+        <span class="win-title">relate · :memory: · wasm · querymem.rl</span>
+        <span id="loadinfo" class="win-meta"></span>
+      </div>
+      <div class="stepper" role="group" aria-label="Graph state">
+        <button data-snap="committed" class="active" aria-pressed="true" disabled><span class="n">1</span> Trusted rule</button>
+        <button data-snap="after_audit" aria-pressed="false" disabled><span class="n">2</span> Counterexample quarantines it</button>
+        <button data-snap="after_replacement" aria-pressed="false" disabled><span class="n">3</span> Verified replacement restores it</button>
+      </div>
+      <p id="caption" class="caption" aria-live="polite" hidden></p>
+      <p class="snapnote"><span id="snaptext"></span> <button id="next" class="btn small" disabled>Next step →</button></p>
+      <div class="layout">
+        <nav id="knowledge" aria-label="Knowledge"></nav>
+        <section id="detail" aria-live="polite"><p class="muted">Loading…</p></section>
+      </div>
     </div>
-    <div id="out"></div>
+  </section>
+
+  <section id="console" class="section wrap" aria-labelledby="console-h">
+    <p class="eyebrow">Cypher</p>
+    <h2 id="console-h">Ask the graph yourself.</h2>
+    <p class="lede">Runs on the in-browser Relate graph for the selected state. Pick a preset or write your own. Ctrl+Enter or Cmd+Enter runs it.</p>
+    <div class="win console-win">
+      <div class="win-bar">
+        <span class="win-title">relate · cypher · querymem.rl</span>
+        <span id="timing" class="win-meta"></span>
+      </div>
+      <div class="prompt"><span class="ps" aria-hidden="true">querymem&gt;</span><textarea id="cypher" spellcheck="false" rows="9" aria-label="Cypher query"></textarea></div>
+      <div class="chiprow bar-row"><span class="try-label" aria-hidden="true">try:</span><div id="presets" class="presets" role="group" aria-label="Preset queries"></div></div>
+      <div class="row bar-row">
+        <label>$rule and $id <input id="ruleparam" value="R-LIKE-ILIKE"></label>
+        <button id="run" class="btn primary" disabled>Run ▶</button>
+      </div>
+      <div id="out"></div>
+    </div>
   </section>
 </main>
 
-<footer>
+<footer class="wrap">
   Data: <code>data/querymem.rl</code>, exported by <code>querymem export-web</code>. The workload is the public
   <a href="https://github.com/lerocha/chinook-database">Chinook</a> database. Engine: <code>@relate/relate-wasm@1.5.0</code>
   (Apache-2.0), served from <code>docs/vendor/</code>.
