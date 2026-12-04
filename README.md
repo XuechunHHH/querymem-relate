@@ -111,6 +111,7 @@ A narrated version of about 100 seconds, with captions and an `.srt` file, uses 
 ```bash
 uv run --no-project --with kokoro-onnx --with soundfile python video/narration.py
 uv run --with manim manim -qh --media_dir video/media video/quarantine.py Narrated
+uv run --no-project python video/mux.py   # writes Narrated-voiced.mp4
 ```
 
 ## Browser view
