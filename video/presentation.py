@@ -192,11 +192,11 @@ class Presentation(Voiced):
         with line("c1"):
             self.play(FadeOut(nums), FadeOut(of), run_time=0.3)
             shot = ImageMobject(str(HERE / "assets" / "playground.png"))
-            shot.height = 5.6
+            shot.height = 5.5
             shot.move_to(UP * 0.75)
             frame = SurroundingRectangle(shot, color=GREY_B, buff=0.05, stroke_width=2)
             self.play(FadeIn(shot, scale=0.9), Create(frame), run_time=0.8)
-            self.play(Group(shot, frame).animate.scale(1.08), run_time=3)
+            self.play(Group(shot, frame).animate.scale(1.04), run_time=3)
         with line("c2"):
             self.play(FadeOut(shot), FadeOut(frame), run_time=0.4)
             end = VGroup(big("QueryMem on Relate", 64), label("Memory your agent can check.", 32, GREY_B),
