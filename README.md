@@ -39,7 +39,7 @@ It runs in about 5 seconds, on a temp copy of the committed graph. The repo is n
 
 ## Use case
 
-An agent migrates a codebase's SQL from SQLite or Postgres to DuckDB. Every query still runs, but some return different rows. `LIKE` stops ignoring case, integer division starts returning fractions, text sorts in a different order. Nobody notices until a report is wrong.
+A team moves its report and analytics queries off SQLite or the Postgres OLTP database onto DuckDB, which is much faster for aggregations, and has a coding agent rewrite the SQL. Every query still runs, but some return different rows. `LIKE` stops ignoring case, integer division starts returning fractions, text sorts in a different order. Nobody notices until a report is wrong.
 
 QueryMem runs every converted query on both real engines and compares the rows. What it knows is a graph. Each rewrite rule, semantic trap, and gate links to the tests and engine runs that prove it. Each conversion links to the rules it used. So when a rule turns out wrong, the graph answers the questions a person or an agent needs: which reports relied on it, what happens without it, and whether a replacement passes every test the old rule had.
 
