@@ -11,7 +11,7 @@ from sqlglot.optimizer.annotate_types import annotate_types
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import traverse_scope
 
-from querymem_relate.engines import primary_keys_from_setup, schema_from_setup
+from querymem_relate.schema import primary_keys_from_setup, schema_from_setup
 from querymem_relate.knowledge import Pair, Rule
 
 # sqlglot logs a warning when it drops an unsupported construct. The gates report those instead.
@@ -52,14 +52,17 @@ def _mark_declared_types(stmt: exp.Expression, schema: dict, keys: dict | None =
         scopes = traverse_scope(stmt)
     except Exception:  # noqa: BLE001 - no scope information just means no declared types
         return
+    # qualify() lowercases identifiers; SQLite and unquoted Postgres names are case-insensitive.
+    types = {table.lower(): {c.lower(): ty for c, ty in cols.items()} for table, cols in schema.items()}
+    keys = {table.lower(): tuple(c.lower() for c in cols) for table, cols in (keys or {}).items()}
     for scope in scopes:
         for col in scope.columns:
             source = scope.sources.get(col.table)
-            if isinstance(source, exp.Table) and source.name in schema:
-                declared = schema[source.name].get(col.name)
+            if isinstance(source, exp.Table) and source.name.lower() in types:
+                declared = types[source.name.lower()].get(col.name.lower())
                 if declared:
                     col.meta["declared_type"] = declared
-                if keys and keys.get(source.name) == (col.name,):
+                if keys.get(source.name.lower()) == (col.name.lower(),):
                     col.meta["pk"] = True
 
 

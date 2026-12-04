@@ -37,6 +37,37 @@ It runs in about 5 seconds, on a temp copy of the committed graph. The repo is n
       ...
 ```
 
+## Try your own query
+
+**In the browser, nothing to install.** Open the [browser view](#browser-view). Under "Try your own query":
+
+1. Pick an example.
+2. Change the highlighted value.
+3. Press "Run on both engines".
+4. Read the three results: SQLite, DuckDB after plain transpile, and DuckDB after QueryMem.
+
+The page runs SQLite and the QueryMem converter in Pyodide and DuckDB in duckdb-wasm, on the Chinook database. The rules come from the graph state you pick, so the accented-capital example fails in step 1 and passes in step 3.
+
+**In a terminal.** The same examples, on the same engines `check` uses:
+
+```bash
+uv run querymem try                                   # list the examples
+uv run querymem try like-search --value "s%"          # change one value
+uv run querymem try group-by-key --value 3
+uv run querymem try custom --sql "SELECT Name FROM Genre WHERE Name LIKE 'r%' ORDER BY GenreId"
+```
+
+| Example | Change | What it shows |
+|---|---|---|
+| `like-search` | `'g%'` | SQLite LIKE ignores case; a verified rule rewrites it to ILIKE |
+| `accent` | `'É'` | The story's counterexample: wrong in step 1, right in step 3 |
+| `whole-minutes` | `60000` | Integer division stays integer |
+| `cast-truncate` | `1` | SQLite truncates a cast, DuckDB rounds |
+| `days-between` | `'2009-03-01'` | DuckDB has no julianday() |
+| `group-by-key` | `5` | DuckDB rejects a column grouped only by its table's key |
+| `total-sum` | `'Canada'` | total() returns 0.0 for no rows |
+| `upper-unicode` | `'café'` | No safe rewrite, so a confirmed trap flags it |
+
 ## Use case
 
 A team moves its report and analytics queries off SQLite or the Postgres OLTP database onto DuckDB, which is much faster for aggregations, and has a coding agent rewrite the SQL. Every query still runs, but some return different rows. `LIKE` stops ignoring case, integer division starts returning fractions, text sorts in a different order. Nobody notices until a report is wrong.

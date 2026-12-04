@@ -17,6 +17,37 @@
 </header>
 
 <main>
+  <section id="try" class="try" aria-labelledby="try-h">
+    <h2 id="try-h">Try your own query</h2>
+    <p class="muted lede">SQLite, DuckDB, and the QueryMem converter run here in your browser, on the public Chinook music-store database. Nothing to install.</p>
+    <ol class="trysteps">
+      <li>
+        <h3><span class="n">1</span> Pick an example</h3>
+        <div id="ex-list" class="exlist" role="group" aria-label="Examples"></div>
+        <p id="ex-shows" class="shows"></p>
+      </li>
+      <li>
+        <h3><span class="n">2</span> Change the highlighted value</h3>
+        <div id="ex-sql" class="sqlline"></div>
+        <p id="ex-try" class="muted small"></p>
+        <details id="free"><summary>Or edit the whole query</summary>
+          <textarea id="free-sql" rows="4" spellcheck="false" aria-label="Your SQLite query"></textarea>
+          <p class="muted small">Any SQLite query on Chinook's tables: Artist, Album, Track, Genre, MediaType, Customer, Employee, Invoice, InvoiceLine, Playlist, PlaylistTrack. Ctrl+Enter or Cmd+Enter runs it.</p>
+        </details>
+      </li>
+      <li>
+        <h3><span class="n">3</span> Run it</h3>
+        <p class="runrow"><button id="run-check" class="primary" disabled>Run on both engines</button> <span id="engine-status" class="muted small" aria-live="polite"></span></p>
+        <p class="muted small">QueryMem uses the rules trusted in graph state <strong id="play-state"></strong>. Change the state in the story below and run again.</p>
+      </li>
+      <li>
+        <h3><span class="n">4</span> Read the result</h3>
+        <div id="check-out" aria-live="polite"></div>
+      </li>
+    </ol>
+  </section>
+
+  <h2 class="storyhead">The story in the graph</h2>
   <section id="steps" aria-label="Story steps">
     <div class="stepper" role="group" aria-label="Graph state">
       <button data-snap="committed" class="active" aria-pressed="true" disabled>① Trusted rule</button>

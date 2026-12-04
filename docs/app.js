@@ -284,6 +284,7 @@ function runConsole() {
 
 function setSnap(name) {
   snap = name;
+  window.dispatchEvent(new CustomEvent("qm:state", { detail: name }));
   document.querySelectorAll(".stepper button").forEach((b) => {
     const on = b.dataset.snap === name;
     b.classList.toggle("active", on);
@@ -372,6 +373,11 @@ async function startEngine() {
   document.querySelectorAll(".stepper button, #play, #next, #run").forEach((b) => (b.disabled = false));
   const start = new URLSearchParams(location.search).get("state");
   setSnap(data.snapshots[start] ? start : "committed");
+  import("./play.js").then((m) => m.setup({
+    run,
+    state: () => snap,
+    select: (id) => { select(id); $("#detail").scrollIntoView({ behavior: "smooth", block: "start" }); },
+  }));
 }
 
 async function main() {

@@ -1212,3 +1212,59 @@ def test_type_matcher_reads_declared_types():
     t = learned_trap("T-X", "x", "type:TIMESTAMP", "SELECT MAX(d) FROM r")
     assert "T-X" in convert("SELECT MAX(d) FROM r", SQLITE, "CREATE TABLE r(d TIMESTAMP);", traps=[t]).traps
     assert "T-X" not in convert("SELECT MAX(d) FROM r", SQLITE, "CREATE TABLE r(d TEXT);", traps=[t]).traps
+
+
+def test_group_by_pk_matches_mixed_case_ddl():
+    # Chinook declares [Customer] and [CustomerId]; qualify() lowercases them.
+    setup = "CREATE TABLE [Customer] ([CustomerId] INTEGER NOT NULL, [FirstName] TEXT, CONSTRAINT [PK_Customer] PRIMARY KEY ([CustomerId]));"
+    assert "R-GROUP-BY-PK" in convert("SELECT c.CustomerId, c.FirstName FROM Customer c GROUP BY c.CustomerId", SQLITE, setup).rules
+
+
+# ---- playground (LLD-11) ------------------------------------------------------------------------
+
+
+def test_playground_matches_check_on_every_example():
+    import asyncio
+    import sqlite3
+
+    import duckdb
+
+    from querymem_relate import examples, playground, workload
+
+    fixture = (Path(__file__).parent.parent / "workload" / "chinook" / "chinook.sqlite.sql").read_text()
+    ddl = workload.ddl_only(fixture, "sqlite")
+    src = sqlite3.connect(":memory:")
+    src.executescript(fixture)
+    tgt = duckdb.connect()
+    for stmt in playground.duckdb_setup(fixture):
+        tgt.execute(stmt)
+    store = graph.connect(graph.DEFAULT_STORE, read_only=True)
+    conn = playground.GraphConn(lambda q, p: store.execute(q, p).data())
+
+    async def run_target(q):
+        return [list(r) for r in tgt.execute(q).fetchall()]
+
+    try:
+        got = {e["id"]: asyncio.run(playground.check(examples.render(e), ddl, conn, lambda q: src.execute(q).fetchall(), run_target))
+               for e in examples.EXAMPLES}
+    finally:
+        store.close()
+    assert got["like-search"]["verdict"] in ("rewrite", "warn") and got["like-search"]["plain"]["same"] is False
+    assert got["like-search"]["rules"] == ["R-LIKE-ILIKE"] and got["like-search"]["querymem"]["count"] == 7
+    assert got["accent"]["verdict"] == "mismatch"  # the committed state still trusts R-LIKE-ILIKE
+    assert got["days-between"]["plain"].get("error") and got["days-between"]["querymem"]["same"] is True
+    assert got["group-by-key"]["rules"] == ["R-GROUP-BY-PK"] and got["group-by-key"]["querymem"]["same"] is True
+    assert {e: got[e]["querymem"]["same"] for e in ("whole-minutes", "cast-truncate", "total-sum")} == {
+        "whole-minutes": True, "cast-truncate": True, "total-sum": True}
+    assert got["upper-unicode"]["traps"]
+
+
+def test_browser_wheel_matches_the_source():
+    # The playground installs docs/py's wheel; a stale one would run old rules in the browser.
+    import zipfile
+
+    root = Path(__file__).parent.parent
+    wheel = next((root / "docs" / "py").glob("querymem_relate-*.whl"))
+    with zipfile.ZipFile(wheel) as z:
+        stale = [n for n in z.namelist() if n.endswith(".py") and z.read(n) != (root / "src" / n).read_bytes()]
+    assert not stale, f"rebuild with `uv build --wheel --out-dir docs/py`: {stale}"

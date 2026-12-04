@@ -18,6 +18,7 @@ from querymem_relate.differential import PASS, differential_check
 from querymem_relate.knowledge import PAIRS, Pair, Rule, Test
 from querymem_relate.knowledge.learned import learned_trap
 from querymem_relate.knowledge.template import template_rule
+from querymem_relate.rules import known_traps, trusted_rules  # noqa: F401 - re-exported
 from querymem_relate.seed import _diff
 
 
@@ -37,21 +38,6 @@ def find_rule(rule_id: str, conn=None) -> tuple[Pair, Rule] | None:
                 if r["id"] == rule_id:
                     return pair, template_rule(r["id"], r["summary"], r["match"], r["rewrite"], pair.source, pair.target, [])
     return None
-
-
-def trusted_rules(conn, pair: Pair) -> list[Rule]:
-    """Every rule `check` and `eval` may apply: trusted code rules and trusted proposed rules."""
-    status = graph.statuses(conn, pair.source, pair.target)
-    rules = [r for r in pair.rules if status.get(r.id) == "trusted"]
-    for r in graph.proposed_rules(conn, pair.source, pair.target):
-        if r["status"] == "trusted":
-            rules.append(template_rule(r["id"], r["summary"], r["match"], r["rewrite"], pair.source, pair.target, []))
-    return rules
-
-
-def known_traps(conn, pair: Pair) -> list:
-    """Learned traps from the graph, to pass to convert() next to the pair's code traps."""
-    return [learned_trap(t["id"], t["summary"], t["matcher"], t["repro"] or "") for t in graph.learned_traps(conn, pair.source, pair.target)]
 
 
 def learn_trap(

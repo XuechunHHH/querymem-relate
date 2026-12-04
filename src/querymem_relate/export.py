@@ -70,7 +70,26 @@ def build(store: Path = graph.DEFAULT_STORE) -> dict:
     }
 
 
+def write_play(docs: Path) -> dict:
+    """Files the browser playground loads (LLD-11): the Chinook fixture for SQLite, its DuckDB transpile
+    (done here, since parsing 600 KB of SQL in Pyodide is slow), its DDL for type annotation, the
+    examples, and the wheels in docs/py/ (built by CI's build-artifacts job)."""
+    from querymem_relate import examples, playground
+
+    play = docs / "play"
+    play.mkdir(exist_ok=True)
+    fixture = (workload.PACKAGE_ROOT / "workload" / "chinook" / "chinook.sqlite.sql").read_text()
+    (play / "chinook.sqlite.sql").write_text(fixture)
+    (play / "chinook.duckdb.json").write_text(json.dumps(playground.duckdb_setup(fixture), ensure_ascii=False))
+    (play / "chinook.ddl.sql").write_text(workload.ddl_only(fixture, "sqlite"))
+    (play / "examples.json").write_text(json.dumps(examples.EXAMPLES, ensure_ascii=False, indent=1))
+    wheels = sorted(w.name for w in (docs / "py").glob("*.whl"))
+    (play / "wheels.json").write_text(json.dumps(wheels))
+    return {"examples": len(examples.EXAMPLES), "wheels": wheels}
+
+
 def write(out: Path, store: Path = graph.DEFAULT_STORE) -> dict:
     data = build(store)
+    write_play(out.parent)
     out.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str))
     return {k: v["counts"] for k, v in data["snapshots"].items()}
