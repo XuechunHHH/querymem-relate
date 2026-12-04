@@ -7,7 +7,13 @@ const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const STATE_NAMES = { committed: "1. Trusted rule", after_audit: "2. Counterexample quarantines it", after_replacement: "3. Verified replacement restores it" };
 
+const HERO_EXAMPLE = "like-search";
+
 let host, examples = [], current = null, py = null, duck = null, duckVersion = "";
+// One check at a time: the hero and the Run button share one Python and one DuckDB connection.
+let queue = Promise.resolve();
+const serial = (fn) => { const p = queue.then(fn, fn); queue = p.catch(() => {}); return p; };
+const check = (sql) => serial(async () => JSON.parse(await py.globals.get("check_json")(sql)));
 
 const VERDICT = {
   rewrite: ["good", "QueryMem rewrote the query with a verified rule, and DuckDB now returns the same rows as SQLite."],
@@ -19,9 +25,11 @@ const VERDICT = {
   error: ["bad", ""],
 };
 
-function setStatus(text, ready = false) {
+function setStatus(text, ready = false, state = ready ? "ready" : "busy") {
   $("#engine-status").textContent = text;
   $("#run-check").disabled = !ready;
+  $("#engine-badge").dataset.state = state;
+  $("#engine-badge").textContent = { ready: "ready", busy: "loading", error: "not loaded" }[state];
 }
 
 // ---- Engines ----------------------------------------------------------------------------------
@@ -116,15 +124,26 @@ function querySql() { return $("#free").open ? $("#free-sql").value : sqlFor(cur
 function rowsTable(side) {
   if (side.error) return `<p class="error">${esc(side.error)}</p>`;
   if (!side.count) return `<p class="muted">No rows.</p>`;
-  const rows = side.rows.map((r) => `<tr>${r.map((c) => `<td class="mono">${esc(typeof c === "object" && c !== null ? JSON.stringify(c) : c)}</td>`).join("")}</tr>`).join("");
+  const rows = side.rows.map((r, i) => `<tr style="--i: ${i}">${r.map((c) => `<td class="mono">${esc(typeof c === "object" && c !== null ? JSON.stringify(c) : c)}</td>`).join("")}</tr>`).join("");
   const more = side.count > side.rows.length ? `<p class="muted small">First ${side.rows.length} of ${side.count} rows.</p>` : "";
   return `<div class="scroll"><table>${rows}</table></div>${more}`;
 }
 
-function column(title, how, side, same) {
+function column(title, how, side, same, extra = "", rows = true) {
+  const head = `<div class="engine">${esc(title)}</div><div class="how">${esc(how)}</div>`;
+  if (!side) return `<div class="col">${head}<div class="pcount placeholder">…</div></div>`;
   const mark = same === true ? `<span class="same">same rows as SQLite</span>` : same === false ? `<span class="diff">different from SQLite</span>` : "";
-  const count = side.error ? "error" : `${side.count} ${side.count === 1 ? "row" : "rows"}`;
-  return `<div class="pcol${same === false ? " differs" : ""}"><div class="engine">${esc(title)}</div><div class="how">${esc(how)}</div><div class="pcount">${esc(count)}</div>${mark}${rowsTable(side)}</div>`;
+  const count = side.error ? "error" : `${esc(side.count)}<small>${side.count === 1 ? "row" : "rows"}</small>`;
+  const tone = same === false ? " differs" : same === true ? " matches" : "";
+  return `<div class="col${tone}">${head}<div class="pcount">${count}</div>${mark}${rows ? rowsTable(side) : ""}${extra}</div>`;
+}
+
+function columns(r, notes = {}) {
+  return `<div class="cols3">
+      ${column("SQLite", "the source", r && r.source, null)}
+      ${column("DuckDB", "after plain transpile", r && r.plain, r && r.plain.same, notes.plain)}
+      ${column("DuckDB", "after QueryMem", r && r.querymem, r && r.querymem.same, notes.querymem, !(notes.compact && r.querymem.same))}
+    </div>`;
 }
 
 function knowledgeLine(id, kind) {
@@ -141,11 +160,7 @@ function renderResult(r) {
   const items = [...r.rules.map((id) => knowledgeLine(id, "Rule")), ...r.traps.map((id) => knowledgeLine(id, "Trap")), ...r.gates.map((id) => knowledgeLine(id, "Gate"))];
   $("#check-out").innerHTML = `
     <p class="verdict ${tone}"><strong>${esc(r.verdict)}</strong> ${esc(text + plainNote)}</p>
-    <div class="pcols">
-      ${column("SQLite", "the source", r.source, null)}
-      ${column("DuckDB", "after plain transpile", r.plain, r.plain.same)}
-      ${column("DuckDB", "after QueryMem", r.querymem, r.querymem.same)}
-    </div>
+    ${columns(r)}
     ${items.length ? `<h4>What QueryMem used</h4><ul class="used">${items.join("")}</ul>` : `<p class="muted">No rule, trap, or gate applied.</p>`}
     <details class="sqls"><summary>Show the DuckDB SQL</summary>
       <p class="muted small">Plain transpile</p><pre><code>${esc(r.plain_sql)}</code></pre>
@@ -160,13 +175,59 @@ async function runCheck() {
   $("#check-out").innerHTML = `<p class="muted">Running on SQLite and DuckDB…</p>`;
   try {
     const t0 = performance.now();
-    renderResult(JSON.parse(await py.globals.get("check_json")(querySql())));
+    renderResult(await check(querySql()));
     $("#check-out").insertAdjacentHTML("beforeend", `<p class="muted small">Checked in ${((performance.now() - t0) / 1000).toFixed(2)} s.</p>`);
   } catch (e) {
     $("#check-out").innerHTML = `<p class="verdict bad">${esc(String(e.message || e).split("\n").slice(-2).join(" "))}</p>`;
   } finally {
     $("#run-check").disabled = false;
   }
+}
+
+// ---- Hero: one real report, run three ways ------------------------------------------------------
+
+function heroShell(ex) {
+  const [before, after] = ex.sql.split("{value}");
+  $("#hero-sql").innerHTML = `${esc(before)}<span class="hl">${esc(ex.value)}</span>${esc(after)}`;
+  $("#hero-sql").closest(".win-line").hidden = false;
+  $("#hero-cols").innerHTML = columns(null);
+  $("#hero-badge").dataset.state = "busy";
+  $("#hero-badge").textContent = "loading";
+}
+
+function firstSentences(text, n) {
+  const parts = String(text ?? "").split(". ");
+  return parts.slice(0, n).join(". ").replace(/\.?$/, ".");
+}
+
+async function renderHero(ex) {
+  const badge = $("#hero-badge");
+  try {
+    const t0 = performance.now();
+    const r = await check(sqlFor(ex, ex.value));
+    if (r.verdict === "error") throw new Error(r.error);
+    const rule = r.rules[0] && host.run("MATCH (k:Rule {id: $id}) RETURN k.summary AS summary", { id: r.rules[0] }).rows[0];
+    const notes = {
+      compact: true,
+      plain: r.plain.same === false && rule ? `<p class="why">${esc(firstSentences(rule.summary, 2))}</p>` : "",
+      querymem: r.rules.length ? `<span class="by">Fixed by <code>${esc(r.rules.join(", "))}</code></span>` : "",
+    };
+    $("#hero-cols").innerHTML = columns(r, notes);
+    $("#hero-note").textContent = `Ran in this page in ${Math.max(1, Math.round(performance.now() - t0))} ms: SQLite in Pyodide, DuckDB ${duckVersion} in WebAssembly. Rules from graph state ${STATE_NAMES[host.state()]}.`;
+    badge.dataset.state = "ready";
+    badge.textContent = "ran in your browser";
+  } catch (e) {
+    console.error(e);
+    badge.dataset.state = "error";
+    badge.textContent = "not run";
+    $("#hero-cols").innerHTML = `<p class="col placeholder">${esc(String(e.message || e).split("\n").slice(-1)[0])}</p>`;
+  }
+}
+
+function heroFailed(message) {
+  $("#hero-badge").dataset.state = "error";
+  $("#hero-badge").textContent = "not run";
+  $("#hero-note").textContent = `The engines did not start (${message}). The numbers above come from graph.json.`;
 }
 
 // ---- Setup ----------------------------------------------------------------------------------
@@ -183,6 +244,8 @@ export async function setup(api) {
   window.addEventListener("qm:state", showState);
   showState();
   pickExample(examples[0].id);
+  const heroEx = examples.find((e) => e.id === HERO_EXAMPLE) ?? examples[0];
+  heroShell(heroEx);
   setStatus("Loading SQLite, DuckDB, and the QueryMem converter in your browser. The first time takes about 10 seconds.");
   try {
     const t0 = performance.now();
@@ -191,6 +254,9 @@ export async function setup(api) {
   } catch (e) {
     const lines = String(e.message || e).trim().split("\n");
     console.error(e);
-    setStatus(`Could not start the engines (${lines[lines.length - 1]}). The rest of the page still works; or run it locally: querymem try.`);
+    setStatus(`Could not start the engines (${lines[lines.length - 1]}). The rest of the page still works; or run it locally: querymem try.`, false, "error");
+    heroFailed(lines[lines.length - 1]);
+    return;
   }
+  renderHero(heroEx);
 }

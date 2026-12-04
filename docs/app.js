@@ -74,7 +74,7 @@ function load(name) {
     run(`UNWIND $rows AS r MATCH (a:${from} {_k: r[0]}), (b:${to} {_k: r[1]}) CREATE (a)-[:${type}]->(b)`, { rows: pairs });
   }
   const n = run("MATCH (n) RETURN count(n) AS n").rows[0].n, r = run("MATCH ()-[r]->() RETURN count(r) AS n").rows[0].n;
-  $("#loadinfo").textContent = `${n} nodes and ${r} relationships in the in-browser Relate graph.`;
+  $("#loadinfo").textContent = `${n} nodes · ${r} relationships`;
 }
 
 // ---- Results from graph.json (no engine needed) ----
@@ -99,8 +99,7 @@ function renderResults() {
   const a = totals(), b = (n) => `<strong>${esc(n)}</strong>`;
   const failed = a.failed ? ` and fails on ${b(a.failed)}` : "";
   const unexplained = a.unexplained ? `, leaves ${b(a.unexplained)} unexplained` : "";
-  $("#hero").innerHTML = `${b(a.reports)} Chinook report queries moved from ${esc(a.sources.join(" and "))} to DuckDB. ` +
-    `Plain transpilation returns wrong rows on ${b(a.wrong)}${failed}. ` +
+  $("#hero").innerHTML = `Across ${b(a.reports)} Chinook reports moved from ${esc(a.sources.join(" and "))} to DuckDB, plain transpilation returns wrong rows on ${b(a.wrong)}${failed}. ` +
     `QueryMem fixes ${b(a.fixed)}, explains ${b(a.explained)}${unexplained}, and breaks ${b(a.broken)}.`;
   $("#results").innerHTML = `<span class="label">Committed run, by pair</span>` + Object.entries(data.results).map(([pair, r]) => {
     const t = r.totals, sum = (p) => Object.entries(t).filter(([k]) => k.startsWith(p)).reduce((acc, [, v]) => acc + v, 0);
@@ -159,28 +158,27 @@ const wrap = (html) => `<div class="scroll">${html}</div>`;
 
 const RUN_ORDER = ["plain_sqlglot", "without_rule", "converted", "ignore", "rewrite", "audit"];
 const RUN_LETTER = { plain_sqlglot: "P", without_rule: "W", converted: "C", ignore: "I", rewrite: "R", audit: "A", conversion: "V" };
-const STATUS_COLOR = { trusted: "#3fb950", confirmed: "#3fb950", quarantined: "#f85149", rejected: "#f85149", deprecated: "#d29922", redundant: "#d29922", unconfirmed: "#d29922" };
-const NEUTRAL = "#6e7681", BAD = "#f85149", GOOD = "#3fb950", WARN = "#d29922";
+// Node fills carry the kind (test, rule, report); strokes carry the verdict. Colours live in style.css.
+const STATUS_TONE = { trusted: "good", confirmed: "good", quarantined: "bad", rejected: "bad" };
 
 function diagram(item, tests, right, relLabel) {
   // Columns: Run -[:OF]-> Test -[:CHECKS]-> item <-[:USED or :HIT]- Conversion -[:CONVERTS]-> Query.
   // The SVG is drawn at the width it is shown at, so 13 px text renders at 13 px.
-  const W = Math.max(760, Math.floor(($("#detail").clientWidth || 800) - 34));
+  const W = Math.max(760, Math.floor(($("#detail").clientWidth || 800) - 50));
   const rowH = 32, top = 58, left = tests.slice(0, 10), rows = right.slice(0, 10);
   const related = item.replaced_by.length ? { id: item.replaced_by[0], dir: "out" } : item.replaces.length ? { id: item.replaces[0], dir: "in" } : null;
   const n = Math.max(left.length, rows.length, 1), cy = top + ((n - 1) * rowH) / 2;
   const H = Math.ceil(Math.max(top + n * rowH - 8, cy + (related ? 104 : 30)));
-  const mono = `font-family="ui-monospace, SFMono-Regular, Menlo, monospace"`;
   const charW = 7.9, boxW = (label) => Math.ceil(label.length * charW + 18);
-  const box = (x, y, w, label, stroke, fill = "#e6edf3", dash = "") =>
-    `<rect x="${x}" y="${y - 11}" width="${w}" height="22" rx="5" fill="#161b22" stroke="${stroke}" stroke-width="1.5"${dash ? ` stroke-dasharray="${dash}"` : ""}/>` +
-    `<text x="${x + 9}" y="${y + 4.5}" fill="${fill}" ${mono} font-size="13">${esc(label)}</text>`;
+  const box = (x, y, w, label, cls) =>
+    `<g class="node ${cls}"><rect x="${x}" y="${y - 11}" width="${w}" height="22" rx="4"/><text x="${x + 9}" y="${y + 4.5}">${esc(label)}</text></g>`;
+  const line = (x1, y1, x2, y2, cls = "") => `<line class="edge ${cls}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
   const unit = W / 812;
   const col = { run: 8, test: 8 + 84 * unit, item: 300 * unit, conv: 490 * unit, query: 600 * unit };
   const itemW = boxW(item.id), testW = Math.min(150 * unit, col.item - col.test - 40);
   let s = `<svg class="diagram" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(`Graph around ${item.id}: ${left.length} tests with their engine runs, and ${rows.length} reports`)}">`;
-  s += `<text x="8" y="18" fill="#8b949e" ${mono} font-size="12">(:Run)-[:OF]-&gt;(:Test)-[:CHECKS]-&gt;(:${esc(item.kind)})&lt;-[:${esc(relLabel)}]-(:Conversion)-[:CONVERTS]-&gt;(:Query)</text>`;
-  const head = (x, t) => `<text x="${x}" y="42" fill="#8b949e" font-size="12" font-weight="600">${esc(t)}</text>`;
+  s += `<text class="hd" x="8" y="18">(:Run)-[:OF]-&gt;(:Test)-[:CHECKS]-&gt;(:${esc(item.kind)})&lt;-[:${esc(relLabel)}]-(:Conversion)-[:CONVERTS]-&gt;(:Query)</text>`;
+  const head = (x, t) => `<text class="hd" x="${x}" y="42">${esc(t)}</text>`;
   s += head(col.run, "Runs") + head(col.test, "Tests") + head(col.item, item.kind) + (rows.length ? head(col.conv, "Conversions") + head(col.query, "Reports") : "");
   left.forEach((t, i) => {
     const y = top + i * rowH;
@@ -189,29 +187,32 @@ function diagram(item, tests, right, relLabel) {
     const counter = t.origin === "counterexample";
     const label = t.test.startsWith(item.id) ? t.test.slice(item.id.length) : t.test;
     runs.forEach((r, j) => {
-      const x = col.run + j * 19, c = r.verdict === "PASS" ? GOOD : BAD;
-      s += `<g><title>${esc(`${r.kind}: ${r.verdict}`)}</title><rect x="${x}" y="${y - 8}" width="16" height="16" rx="3" fill="#161b22" stroke="${c}" stroke-width="1.5"/><text x="${x + 8}" y="${y + 4}" text-anchor="middle" fill="${c}" ${mono} font-size="11">${esc(RUN_LETTER[r.kind] ?? "?")}</text></g>`;
+      const x = col.run + j * 19, tone = r.verdict === "PASS" ? "good" : "bad";
+      s += `<g class="verd ${tone}"><title>${esc(`${r.kind}: ${r.verdict}`)}</title><rect x="${x}" y="${y - 8}" width="16" height="16" rx="3"/><text x="${x + 8}" y="${y + 4}" text-anchor="middle" font-size="11">${esc(RUN_LETTER[r.kind] ?? "?")}</text></g>`;
     });
-    s += `<line x1="${col.test - 6}" y1="${y}" x2="${col.run + runs.length * 19 - 2}" y2="${y}" stroke="${NEUTRAL}"/>`;
-    s += `<line x1="${col.test + testW}" y1="${y}" x2="${col.item}" y2="${cy}" stroke="${failed ? BAD : NEUTRAL}"${failed ? "" : ' stroke-opacity=".8"'}/>`;
-    s += box(col.test, y, testW, label, failed ? BAD : counter ? WARN : NEUTRAL, counter ? WARN : "#e6edf3");
+    s += line(col.test - 6, y, col.run + runs.length * 19 - 2, y);
+    s += line(col.test + testW, y, col.item, cy, failed ? "bad" : "");
+    s += box(col.test, y, testW, label, `test${failed ? " bad" : counter ? " counter" : ""}`);
   });
   rows.forEach((c, i) => {
-    const y = top + i * rowH, v = last(c.history), color = v === "PASS" ? GOOD : BAD;
+    const y = top + i * rowH, tone = last(c.history) === "PASS" ? "good" : "bad";
     const short = c.history.map((x) => (x === "PASS" ? "✓" : "✗")).join(" → ");
-    s += `<line x1="${col.item + itemW}" y1="${cy}" x2="${col.conv}" y2="${y}" stroke="${color}" stroke-opacity=".7"/>` + box(col.conv, y, 90 * unit, short, color, color);
-    s += `<line x1="${col.conv + 90 * unit}" y1="${y}" x2="${col.query}" y2="${y}" stroke="${NEUTRAL}"/>` + box(col.query, y, Math.min(boxW(c.query), W - col.query - 6), c.query, NEUTRAL);
+    s += line(col.item + itemW, cy, col.conv, y, tone);
+    s += `<g class="verd ${tone}"><rect x="${col.conv}" y="${y - 11}" width="${90 * unit}" height="22" rx="4"/><text x="${col.conv + 9}" y="${y + 4.5}">${esc(short)}</text></g>`;
+    s += line(col.conv + 90 * unit, y, col.query, y) + box(col.query, y, Math.min(boxW(c.query), W - col.query - 6), c.query, "report");
   });
   if (related) {
     const ry = cy + 78, rx = col.item;
     const [y1, y2] = related.dir === "out" ? [cy + 12, ry - 13] : [ry - 13, cy + 12];
-    s += `<line x1="${rx + 24}" y1="${y1}" x2="${rx + 24}" y2="${y2}" stroke="${WARN}" stroke-dasharray="5 4" marker-end="url(#arrow)"/>`;
-    s += `<text x="${rx + 32}" y="${(cy + ry) / 2 + 4}" fill="${WARN}" ${mono} font-size="12">DEPRECATED_BY</text>`;
-    s += box(rx, ry, boxW(related.id), related.id, NEUTRAL, "#e6edf3", "4 3");
+    s += `<line class="edge dep" x1="${rx + 24}" y1="${y1}" x2="${rx + 24}" y2="${y2}" marker-end="url(#arrow)"/>`;
+    s += `<text class="deplabel" x="${rx + 32}" y="${(cy + ry) / 2 + 4}">DEPRECATED_BY</text>`;
+    s += box(rx, ry, boxW(related.id), related.id, "related");
   }
-  s += `<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${WARN}"/></marker></defs>`;
-  s += box(col.item, cy, itemW, item.id, STATUS_COLOR[item.status] ?? "#58a6ff", STATUS_COLOR[item.status] ?? "#e6edf3") + "</svg>";
-  const legend = `<p class="legend">Run letters: P plain sqlglot, W without the rule, C converted, R rewrite, A audit. Green means the engines agreed (PASS), red means they did not. A red test failed its rewrite or audit; amber text marks a counterexample.</p>`;
+  s += `<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>`;
+  s += box(col.item, cy, itemW, item.id, `item ${STATUS_TONE[item.status] ?? ""}`) + "</svg>";
+  const sw = (v) => `<span class="sw" style="background: var(--node-${v})"></span>`;
+  const legend = `<p class="legend">${sw("test")}tests ${sw("rule")}${esc(item.kind.toLowerCase())} ${sw("report")}reports. ` +
+    `Run letters: P plain sqlglot, W without the rule, C converted, R rewrite, A audit. A green outline means the engines agreed (PASS), red means they did not. A dashed outline marks a counterexample.</p>`;
   return wrap(s) + legend;
 }
 
@@ -273,7 +274,7 @@ function runConsole() {
     const env = run($("#cypher").value, { rule: p, id: p });
     const cols = env.columns;
     $("#out").innerHTML = wrap(`<table><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr>${env.rows.map((r) => `<tr>${cols.map((c) => `<td class="mono">${cell(r[c])}</td>`).join("")}</tr>`).join("")}</table>`);
-    $("#timing").textContent = `${env.rows.length} ${env.rows.length === 1 ? "row" : "rows"} in ${(performance.now() - t0).toFixed(1)} ms, in your browser`;
+    $("#timing").textContent = `${env.rows.length} ${env.rows.length === 1 ? "row" : "rows"} · ${(performance.now() - t0).toFixed(1)} ms`;
   } catch (e) {
     $("#out").innerHTML = `<p class="error">${esc(e.message)}</p>`;
     $("#timing").textContent = "";
@@ -317,6 +318,7 @@ function storyCaption(name) {
 }
 
 function stopPlay() {
+  $("#caption").hidden = true;  // Esc, a manual step change, or the end of the story clears it
   if (!playing) return;
   playing.stop = true;
   clearTimeout(playing.timer);
@@ -367,6 +369,10 @@ async function startEngine() {
     RelateDb = await loadEngine();
   } catch (e) {
     $("#detail").innerHTML = `<p class="error">Could not load the Relate WebAssembly engine (${esc(e.message)}). The numbers above come from graph.json. The live Cypher views need the engine.</p><button id="retry">Retry</button>`;
+    $("#hero-badge").dataset.state = "error";
+    $("#hero-badge").textContent = "not loaded";
+    $("#hero-sql").closest(".win-line").hidden = true;
+    $("#hero-cols").innerHTML = `<p class="col placeholder">The live comparison needs the Relate engine. The numbers above come from graph.json.</p>`;
     $("#retry").addEventListener("click", startEngine);
     return;
   }
