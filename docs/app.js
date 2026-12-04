@@ -318,6 +318,7 @@ function storyCaption(name) {
 }
 
 function stopPlay() {
+  $("#caption").hidden = true;  // Esc, a manual step change, or the end of the story clears it
   if (!playing) return;
   playing.stop = true;
   clearTimeout(playing.timer);
