@@ -553,3 +553,20 @@ def schema_from_setup(setup: str, dialect: str) -> dict:
                 if isinstance(c, sqlglot.exp.ColumnDef)
             }
     return schema
+
+
+def primary_keys_from_setup(setup: str, dialect: str) -> dict[str, tuple[str, ...]]:
+    """Primary key columns per table, from CREATE TABLE and ALTER TABLE ... ADD PRIMARY KEY."""
+    keys: dict[str, tuple[str, ...]] = {}
+    for stmt in sqlglot.parse(setup, read=dialect) if setup.strip() else []:
+        if not isinstance(stmt, (sqlglot.exp.Create, sqlglot.exp.Alter)):
+            continue
+        table = stmt.find(sqlglot.exp.Table)
+        if table is None:
+            continue
+        for pk in stmt.find_all(sqlglot.exp.PrimaryKey):
+            keys[table.name] = tuple(c.name for c in pk.expressions)
+        for c in stmt.find_all(sqlglot.exp.ColumnDef):
+            if c.find(sqlglot.exp.PrimaryKeyColumnConstraint):
+                keys[table.name] = (c.name,)
+    return keys

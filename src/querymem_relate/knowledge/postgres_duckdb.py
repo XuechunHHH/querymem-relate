@@ -5,6 +5,7 @@ from __future__ import annotations
 from sqlglot import exp
 
 from querymem_relate.knowledge.base import (
+    bare_group_rule,
     Gate,
     Pair,
     Rule,
@@ -51,6 +52,20 @@ RULES = [
             # sqlglot types these subquery and CTE columns as DOUBLE too
             Test("SELECT round(a) FROM (SELECT avg(x) AS a FROM t) s", "CREATE TABLE t(x INT); INSERT INTO t VALUES (2),(3);"),
             Test("WITH c AS (SELECT 2.5 AS a) SELECT round(a) FROM c"),
+        ],
+    ),
+    bare_group_rule(
+        "PG-R-GROUP-BY-PK",
+        "PostgreSQL",
+        [Test(
+            "SELECT c.id, c.first || ' ' || c.last AS name, SUM(o.amt) AS total FROM c JOIN o ON o.cid = c.id GROUP BY c.id ORDER BY total DESC, c.last",
+            "CREATE TABLE c(id INT NOT NULL, first TEXT, last TEXT); ALTER TABLE c ADD CONSTRAINT c_pkey PRIMARY KEY (id); CREATE TABLE o(cid INT, amt INT);"
+            " INSERT INTO c VALUES (1,'Ann','Lee'),(2,'Bo','Kim'); INSERT INTO o VALUES (1,5),(1,7),(2,3);",
+        )],
+        [
+            # every column is grouped or aggregated: already valid in DuckDB
+            Test("SELECT c.id, c.last, COUNT(*) FROM c GROUP BY c.id, c.last ORDER BY c.id",
+                 "CREATE TABLE c(id INTEGER PRIMARY KEY, last TEXT); INSERT INTO c VALUES (1,'Lee'),(2,'Kim');"),
         ],
     ),
 ]

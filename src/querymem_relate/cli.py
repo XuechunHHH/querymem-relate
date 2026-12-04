@@ -355,9 +355,12 @@ def cmd_learn(args) -> int:
     if find_pair(args.source, args.target) is None:
         return _error("UNKNOWN_PAIR", f"No knowledge for {pair}.", f"Use one of: {', '.join(PAIRS)}.")
     try:
-        report = memory.learn_trap(Path(args.store), args.trap, pair, args.matcher, args.repro, args.summary, query_id=args.query)
+        setup = Path(args.setup).read_text() if args.setup else ""
+        report = memory.learn_trap(Path(args.store), args.trap, pair, args.matcher, args.repro, args.summary, query_id=args.query, setup=setup)
+    except OSError as e:
+        return _error("SETUP_NOT_FOUND", f"Cannot read --setup file {args.setup}: {e.strerror}.", "Pass a path to a SQL file.")
     except MatcherError as e:
-        return _error("BAD_MATCHER", str(e), "Use node:<sqlglot class>, for example node:Mod, or func:<NAME>.")
+        return _error("BAD_MATCHER", str(e), "Use node:<sqlglot class> (node:Mod), func:<NAME>, or type:<declared type> (type:TIMESTAMP).")
     except ValueError as e:
         return _error("BAD_PROPOSAL", str(e), "Pick a new trap id, and an existing workload query id if you pass --query.")
     except engines.EngineError as e:
@@ -432,9 +435,10 @@ def main(argv: list[str] | None = None) -> int:
     dm.set_defaults(fn=cmd_demo)
     le = sub.add_parser("learn", help="Verify a trap for a mismatch no trap explains, and record it.")
     le.add_argument("trap", help="New trap id, for example T-MOD-FRACTION.")
-    le.add_argument("--matcher", required=True, help="node:<sqlglot class> (node:Mod) or func:<NAME> (func:JULIANDAY).")
+    le.add_argument("--matcher", required=True, help="node:<sqlglot class> (node:Mod), func:<NAME> (func:JULIANDAY), or type:<declared type> (type:TIMESTAMP).")
     le.add_argument("--repro", required=True, help="Minimal source SQL where the engines disagree.")
     le.add_argument("--summary", required=True, help="What differs, in one sentence.")
+    le.add_argument("--setup", help="File in the source dialect with the tables the repro reads.")
     le.add_argument("--query", help="The workload query it was learned from, for example chinook:sqlite->duckdb:genre_share_percent.")
     le.add_argument("--from", dest="source", default="sqlite", choices=sorted({p.source for p in PAIRS.values()}))
     le.add_argument("--to", dest="target", default="duckdb", choices=sorted({p.target for p in PAIRS.values()}))

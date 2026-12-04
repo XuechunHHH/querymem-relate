@@ -11,7 +11,7 @@ from sqlglot.optimizer.annotate_types import annotate_types
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import traverse_scope
 
-from querymem_relate.engines import schema_from_setup
+from querymem_relate.engines import primary_keys_from_setup, schema_from_setup
 from querymem_relate.knowledge import Pair, Rule
 
 # sqlglot logs a warning when it drops an unsupported construct. The gates report those instead.
@@ -44,9 +44,10 @@ def parse(sql: str, dialect: str) -> list[exp.Expression]:
     return [s for s in sqlglot.parse(sql, read=dialect) if s is not None] if sql.strip() else []
 
 
-def _mark_declared_types(stmt: exp.Expression, schema: dict) -> None:
-    """Record the setup-declared type on each column that reads a base table. sqlglot's annotated
-    type also covers subquery and CTE columns, which it types by its own rules, not the engine's."""
+def _mark_declared_types(stmt: exp.Expression, schema: dict, keys: dict | None = None) -> None:
+    """Record the setup-declared type on each column that reads a base table, and mark a column
+    that is its table's whole primary key (`pk`). sqlglot's annotated type also covers subquery and
+    CTE columns, which it types by its own rules, not the engine's."""
     try:
         scopes = traverse_scope(stmt)
     except Exception:  # noqa: BLE001 - no scope information just means no declared types
@@ -58,17 +59,44 @@ def _mark_declared_types(stmt: exp.Expression, schema: dict) -> None:
                 declared = schema[source.name].get(col.name)
                 if declared:
                     col.meta["declared_type"] = declared
+                if keys and keys.get(source.name) == (col.name,):
+                    col.meta["pk"] = True
 
 
-def _typed(stmt: exp.Expression, schema: dict, dialect: str) -> exp.Expression:
-    """Annotate types. Column types need qualified columns, which need the schema."""
+def _typed(stmt: exp.Expression, schema: dict, dialect: str, keys: dict | None = None) -> exp.Expression:
+    """Annotate types in the source dialect. Column types need qualified columns, which need the schema."""
     if schema:
         try:
             stmt = qualify(stmt, schema=schema, dialect=dialect, quote_identifiers=False, expand_stars=False)
-            _mark_declared_types(stmt, schema)
+            _mark_declared_types(stmt, schema, keys)
         except Exception:  # noqa: BLE001 - an unknown table just means columns stay untyped
             pass
-    return annotate_types(stmt, schema=schema or None)
+    return annotate_types(stmt, schema=schema or None, dialect=dialect)
+
+
+def _apply_rules(stmt: exp.Expression, rules: list[Rule], dialect: str, used: list[str]) -> exp.Expression:
+    """Apply rules bottom-up, so a rule sees its operands already rewritten and typed (for example
+    CAST(julianday(a) - julianday(b) AS INTEGER) sees the julianday rewrite's DOUBLE). A rewritten
+    node is not visited again, so a template whose output matches its own pattern cannot loop."""
+    for node in reversed(list(stmt.walk())):
+        if node.type is None:  # an ancestor of a rewrite: type it again from its new operands
+            annotate_types(node, dialect=dialect, overwrite_types=False)
+        new = node
+        for rule in rules:
+            if rule.match(new):
+                if rule.id not in used:
+                    used.append(rule.id)
+                new = annotate_types(rule.rewrite(new), dialect=dialect, overwrite_types=False)
+        if new is not node:
+            a = node.parent
+            while a is not None:
+                a.type = None
+                a = a.parent
+            if node is stmt:
+                stmt = new
+            else:
+                node.replace(new)
+    return stmt
 
 
 def order_keys(stmt: exp.Expression, schema: dict | None = None, dialect: str | None = None) -> list[int] | None:
@@ -119,6 +147,7 @@ def convert(sql: str, pair: Pair, setup: str = "", rules: list[Rule] | None = No
     rules = pair.rules if rules is None else rules
     all_traps = [*pair.traps, *(traps or [])]
     schema = schema_from_setup(setup, pair.source)
+    keys = primary_keys_from_setup(setup, pair.source)
     out = Conversion(target_sql="", naive_sql=naive(sql, pair))
     parsed = parse(sql, pair.source)
     out.order_keys = order_keys(parsed[-1], schema, pair.source) if parsed else None
@@ -138,16 +167,7 @@ def convert(sql: str, pair: Pair, setup: str = "", rules: list[Rule] | None = No
         for gate in pair.gates:
             if gate.id not in out.gates and any(gate.match(n) for n in stmt.walk()):
                 out.gates.append(gate.id)
-        stmt = _typed(stmt, schema, pair.source)
-        for rule in rules:
-            def apply(node, rule=rule):
-                if rule.match(node):
-                    if rule.id not in out.rules:
-                        out.rules.append(rule.id)
-                    return rule.rewrite(node)
-                return node
-
-            stmt = stmt.transform(apply)
+        stmt = _apply_rules(_typed(stmt, schema, pair.source, keys), rules, pair.source, out.rules)
         for trap in all_traps:
             if trap.id not in out.traps and any(trap.match(n) for n in stmt.walk()):
                 out.traps.append(trap.id)

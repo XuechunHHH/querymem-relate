@@ -80,3 +80,52 @@ class Pair:
     @property
     def name(self) -> str:
         return f"{self.source}->{self.target}"
+
+
+def _bare_columns(select: exp.Expression) -> list[exp.Column]:
+    """Columns a grouped SELECT reads outside any aggregate and outside its GROUP BY, where each one's
+    table is grouped by its whole primary key, so the column has one value per group. The source
+    engines accept these. DuckDB rejects them."""
+    group = select.args.get("group") if isinstance(select, exp.Select) else None
+    if not group:
+        return []
+    keys = [e for e in group.expressions if isinstance(e, exp.Column)]
+    by_pk = {k.table for k in keys if k.meta.get("pk") and k.table}
+    grouped = {(k.table, k.name) for k in keys}
+    aliases = {e.alias for e in select.expressions if isinstance(e, exp.Alias)}
+    parts = [*select.expressions, select.args.get("having"), select.args.get("order")]
+    out = []
+    for part in filter(None, parts):
+        for col in part.find_all(exp.Column):
+            if col.find_ancestor(exp.Select) is not select:
+                continue  # a subquery's column
+            agg = col.find_ancestor(exp.AggFunc)
+            if agg is not None and agg.find_ancestor(exp.Select) is select:
+                continue
+            if (col.table, col.name) in grouped or (not col.table and col.name in aliases):
+                continue
+            if col.table not in by_pk:
+                return []  # a column not determined by the groups: leave the query alone
+            out.append(col)
+    return out
+
+
+def bare_group_rule(rule_id: str, source: str, tests: list[Test], ignores: list[Test]) -> Rule:
+    def rewrite(select: exp.Expression) -> exp.Expression:
+        new = select.copy()
+        for col in _bare_columns(new):
+            wrapped = exp.AnyValue(this=col.copy())
+            if isinstance(col.parent, exp.Select):  # a bare select item keeps its output name
+                wrapped = exp.alias_(wrapped, col.name)
+            col.replace(wrapped)
+        return new
+
+    return Rule(
+        rule_id,
+        f"{source} accepts a column that is not grouped when its table is grouped by its primary key. "
+        "DuckDB rejects it. Wrap the column in any_value(), which has one value per group here.",
+        lambda n: bool(_bare_columns(n)),
+        rewrite,
+        tests,
+        ignores=ignores,
+    )

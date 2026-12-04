@@ -2,7 +2,7 @@
 
 **Proof-carrying memory for coding agents that migrate SQL.** On 60 real reports, plain `sqlglot.transpile` silently returns wrong rows for 13 and fails on 2. QueryMem fixes 10, explains the other 5, and breaks none. Every fix links to the engine runs that prove it. When a rule turns out wrong, one Cypher traversal finds every report that relied on it.
 
-[![ci](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-104%20passing-brightgreen) ![relate](https://img.shields.io/badge/Relate-1.5%20single%20file-blue) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
+[![ci](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-109%20passing-brightgreen) ![relate](https://img.shields.io/badge/Relate-1.5%20single%20file-blue) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
 **[Demo video (TBD)](#)** · **[Browser view](#browser-view)** · **[For judges](#for-judges)** · **[Use it from an agent](#use-it-from-a-coding-agent)**
 
@@ -57,6 +57,23 @@ QueryMem runs every converted query on both real engines and compares the rows. 
 - **"Explained" is checked by hand.** It means a confirmed trap fired on a query whose rows differ, which is a correlation, so each case was inspected. Every explained Postgres query holds the same rows and differs only in order: en_US collation vs byte order.
 - **The platform matters for Postgres.** Postgres sorts text with the operating system's C library. glibc's en_US ignores punctuation and spaces, and macOS's does not, so on Linux two more reports sort differently ("R&B/Soul", "Sci Fi & Fantasy"). The headline uses Linux, the usual place Postgres runs, as measured in CI. The SQLite numbers are the same on both.
 - **Not tuned.** The queries were written once, before the first run. `uv run querymem eval workload/chinook` (add `--from postgres`) reproduces the table. Per-query SQL and results are in `workload/chinook/report.*.json`.
+
+### Held out: a database it had never seen
+
+The seed knowledge was written for Chinook. [Sakila](https://github.com/jOOQ/sakila), a public DVD-rental database with 46,273 rows, was added later with 30 new reports per pair, written once before the first run. The first run used the knowledge unchanged:
+
+| Sakila, 60 reports (Linux) | Plain: rows differ | Plain: fails | Fixed | Explained | Unexplained | Broken |
+|---|---|---|---|---|---|---|
+| First run, Chinook knowledge only | 8 | 8 | 7 | 2 | 7 | 1 |
+| After learning from that run | 8 | 8 | 13 | 3 | 0 | 0 |
+
+The memory learned three things from the first run, and the engines verified each one:
+
+- **6 of the 7 unexplained reports were one gap.** They group by a primary key and select the table's other columns bare. SQLite and Postgres accept that; DuckDB rejects it. A new rule wraps those columns in `any_value()`, but only when the table is grouped by its whole primary key. When it is not, SQLite returns the value from the row that holds the `MAX()`, and the rule stays silent.
+- **The 7th was rule order.** `CAST(julianday(a) - julianday(b) AS INTEGER)` needs the julianday rewrite first and then the truncating cast. Rules now apply bottom-up and retype what they rewrite. Its rows still differed, because SQLite returns a DATETIME as the text it stored. That became a learned trap, `T-DATETIME-TEXT`, through `querymem learn`.
+- **The broken report** was QueryMem's own bug: it typed `EXTRACT(EPOCH ...) / 86400` without the source dialect and truncated the result. It now types in the source dialect.
+
+Chinook's numbers did not change. Both runs are committed: `workload/sakila/report.*.first-run.json` and `report.*.json`.
 
 ## When a rule turns out wrong
 

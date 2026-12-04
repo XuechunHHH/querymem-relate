@@ -180,7 +180,7 @@
       "traps": [],
       "gates": [],
       "plain_sql": "SELECT LastName, JULIANDAY('2026-01-01') - JULIANDAY(BirthDate) AS days FROM Employee ORDER BY LastName NULLS FIRST",
-      "target_sql": "SELECT employee.lastname AS lastname, (EPOCH(CAST('2026-01-01' AS TIMESTAMP)) / 86400.0 + 2440587.5) - (EPOCH(CAST(employee.birthdate AS TIMESTAMP)) / 86400.0 + 2440587.5) AS days FROM employee AS employee ORDER BY lastname NULLS FIRST",
+      "target_sql": "SELECT employee.lastname AS lastname, CAST(EPOCH(CAST('2026-01-01' AS TIMESTAMP)) / 86400.0 + 2440587.5 AS DOUBLE) - CAST(EPOCH(CAST(employee.birthdate AS TIMESTAMP)) / 86400.0 + 2440587.5 AS DOUBLE) AS days FROM employee AS employee ORDER BY lastname NULLS FIRST",
       "plain_error": "Catalog Error: Scalar Function with name julianday does not exist!"
     },
     {
