@@ -331,7 +331,12 @@ def cmd_mcp(args) -> int:
         from querymem_relate import mcp_server
     except ImportError:
         return _error("MCP_UNAVAILABLE", "The MCP server needs the mcp extra.", "Run `uv sync --extra mcp`.")
-    mcp_server.serve(args.store)
+    from querymem_relate import workload
+
+    if args.write and Path(args.store).resolve() == (workload.PACKAGE_ROOT / graph.DEFAULT_STORE).resolve():
+        return _error("COMMITTED_STORE", "--write would change the committed store.",
+                      "Copy it and point the server at the copy: cp data/querymem.rl work.rl, then querymem --store work.rl mcp --write.")
+    mcp_server.serve(args.store, args.write)
     return 0
 
 
@@ -416,7 +421,8 @@ def main(argv: list[str] | None = None) -> int:
     pr.add_argument("--from", dest="source", default="sqlite", choices=sorted({p.source for p in PAIRS.values()}))
     pr.add_argument("--to", dest="target", default="duckdb", choices=sorted({p.target for p in PAIRS.values()}))
     pr.set_defaults(fn=cmd_propose_rule)
-    mc = sub.add_parser("mcp", help="Run a stdio MCP server with read-only tools: check, why, impact, results.")
+    mc = sub.add_parser("mcp", help="Run a stdio MCP server: check, why, impact, results; with --write also counterexample, audit, propose_rule, learn.")
+    mc.add_argument("--write", action="store_true", help="Let the agent add tests, rules, and traps. The engines still verify each one.")
     mc.set_defaults(fn=cmd_mcp)
     ew = sub.add_parser("export-web", help="Write the graph and the demo's states as JSON for the browser view.")
     ew.add_argument("--out", default="docs/graph.json")
