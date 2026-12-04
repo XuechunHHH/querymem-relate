@@ -163,6 +163,7 @@ class Narrated(Scene):
 
         uv run --no-project --with kokoro-onnx --with soundfile python video/narration.py
         uv run --with manim manim -qh --media_dir video/media video/quarantine.py Narrated
+        uv run --no-project python video/mux.py   # adds the voice at the caption times
     """
 
     def setup(self):
@@ -185,7 +186,7 @@ class Narrated(Scene):
             with wave.open(str(path)) as w:
                 dur = w.getnframes() / w.getframerate()
             start = self.renderer.time
-            self.add_sound(str(path))
+            # ponytail: no add_sound; Manim's mixer dropped clips. video/mux.py places each clip from the SRT.
             new = Text(textwrap.fill(LINES[key], 72), font=SANS, font_size=24, color=WHITE, line_spacing=0.9).to_edge(DOWN, buff=0.3)
             if sub[0] is None:
                 self.add(new)
