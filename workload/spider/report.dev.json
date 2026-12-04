@@ -1,9 +1,9 @@
 {
  "split": "dev",
  "pair": "sqlite->duckdb",
- "headline": "1034 Spider dev queries on 20 databases (0 more do not run on SQLite). Plain transpile: 10 run but return different rows, 347 fail. QueryMem fixes 326 with verified rules and 0 by typed conversion, explains 6, leaves 25 unexplained, and breaks 1. 25 count as the same because the engines kept different rows that tie under ORDER BY, which SQL allows; the source engine checks each one.",
+ "headline": "1034 Spider dev queries on 20 databases (0 more do not run on SQLite). Plain transpile: 10 run but return different rows, 347 fail. QueryMem fixes 326 with verified rules and 0 by typed conversion, explains 6, leaves 25 unexplained, and breaks 0. 25 count as the same because the engines kept different rows that tie under ORDER BY, which SQL allows; the source engine checks each one.",
  "totals": {
-  "correct": 676,
+  "correct": 677,
   "silent_drift_fixed_by_rule": 2,
   "silent_drift_fixed_by_types": 0,
   "silent_drift_explained": 0,
@@ -12,7 +12,7 @@
   "loud_failure_fixed_by_types": 0,
   "loud_failure_explained": 6,
   "loud_failure_unexplained": 17,
-  "broken_by_querymem": 1,
+  "broken_by_querymem": 0,
   "invalid_query": 0
  },
  "ties": 25,
@@ -93,7 +93,7 @@
    "invalid_query": 0
   },
   "dog_kennels": {
-   "correct": 61,
+   "correct": 62,
    "silent_drift_fixed_by_rule": 0,
    "silent_drift_fixed_by_types": 0,
    "silent_drift_explained": 0,
@@ -102,7 +102,7 @@
    "loud_failure_fixed_by_types": 0,
    "loud_failure_explained": 0,
    "loud_failure_unexplained": 2,
-   "broken_by_querymem": 1,
+   "broken_by_querymem": 0,
    "invalid_query": 0
   },
   "employee_hire_evaluation": {
@@ -289,7 +289,7 @@
   }
  },
  "skipped": {},
- "seconds": 55,
+ "seconds": 122,
  "queries": [
   {
    "db": "battle_death",
@@ -2180,6 +2180,7 @@
    "name": "dev_0026",
    "intent": "Which year has most number of concerts?",
    "bucket": "correct",
+   "ties": true,
    "plain": "PASS",
    "querymem": "PASS",
    "rules": [],
@@ -4641,9 +4642,9 @@
    "db": "dog_kennels",
    "name": "dev_0955",
    "intent": "Which dogs are of the rarest breed? Show their names and treatment dates.",
-   "bucket": "broken_by_querymem",
+   "bucket": "correct",
    "plain": "PASS",
-   "querymem": "MISMATCH",
+   "querymem": "PASS",
    "rules": [],
    "traps": [],
    "gates": [],
@@ -8491,7 +8492,6 @@
    "name": "dev_0851",
    "intent": "What are the major record formats of orchestras, sorted by their frequency?",
    "bucket": "correct",
-   "ties": true,
    "plain": "PASS",
    "querymem": "PASS",
    "rules": [],

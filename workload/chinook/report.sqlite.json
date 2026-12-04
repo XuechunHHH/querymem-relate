@@ -112,7 +112,9 @@
       "querymem": "PASS",
       "rules": [],
       "traps": [],
-      "gates": [],
+      "gates": [
+        "G-BARE-COLUMN"
+      ],
       "plain_sql": "SELECT STRFTIME(CAST(InvoiceDate AS TIMESTAMP), '%Y') AS year, SUM(Total) AS sales FROM Invoice GROUP BY year ORDER BY year NULLS FIRST",
       "target_sql": "SELECT STRFTIME(CAST(invoice.invoicedate AS TIMESTAMP), '%Y') AS year, SUM(invoice.total) AS sales FROM invoice AS invoice GROUP BY STRFTIME(CAST(invoice.invoicedate AS TIMESTAMP), '%Y') ORDER BY year NULLS FIRST"
     },
@@ -124,7 +126,9 @@
       "querymem": "PASS",
       "rules": [],
       "traps": [],
-      "gates": [],
+      "gates": [
+        "G-BARE-COLUMN"
+      ],
       "plain_sql": "SELECT STRFTIME(CAST(InvoiceDate AS TIMESTAMP), '%m') AS month, COUNT(*) AS invoices FROM Invoice WHERE STRFTIME(CAST(InvoiceDate AS TIMESTAMP), '%Y') = '2010' GROUP BY month ORDER BY month NULLS FIRST",
       "target_sql": "SELECT STRFTIME(CAST(invoice.invoicedate AS TIMESTAMP), '%m') AS month, COUNT(*) AS invoices FROM invoice AS invoice WHERE STRFTIME(CAST(invoice.invoicedate AS TIMESTAMP), '%Y') = '2010' GROUP BY STRFTIME(CAST(invoice.invoicedate AS TIMESTAMP), '%m') ORDER BY month NULLS FIRST"
     },
