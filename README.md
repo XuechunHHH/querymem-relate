@@ -50,6 +50,14 @@ It runs in about 5 seconds, on a temp copy of the committed graph. The repo is n
 
 The page runs SQLite and the QueryMem converter in Pyodide and DuckDB in duckdb-wasm, on the Chinook database. The rules come from the graph state you pick, so the accented-capital example fails in step 1 and passes in step 3.
 
+**Break a rule yourself.** The playground's "Break a rule" section takes a test you write, for example `SELECT 'É' LIKE 'é'`, and runs it on both engines with only that rule applied. If they disagree, the page does what `querymem counterexample` and `querymem audit` do, with the same graph functions, on the Relate graph in the browser:
+
+1. It writes a `(:Test)-[:CHECKS]->(:Rule)` and a `(:Run)-[:OF]->(:Test)` and sets the rule to `quarantined`.
+2. It runs one traversal, `(:Rule)<-[:USED]-(:Conversion)-[:CONVERTS]->(:Query)`, to find every report that used the rule.
+3. It checks each report again and writes a new `(:Conversion)-[:REVISES]->(:Conversion)`.
+
+It lists every Cypher statement it wrote. "Ask the graph" then sees your test.
+
 **In a terminal.** The same examples, on the same engines `check` uses:
 
 ```bash

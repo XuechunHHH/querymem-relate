@@ -444,6 +444,8 @@ async function startEngine() {
   import("./play.js").then((m) => m.setup({
     run,
     state: () => snap,
+    refresh: () => { if (ASKS()) setAsk(ask.id); },
+    reset: () => setSnap(snap),
     // "See its proof": the proof lives in the story on the landing page.
     select: (id) => STORY()
       ? (select(id), $("#detail").scrollIntoView({ behavior: "smooth", block: "start" }))

@@ -14,6 +14,7 @@ let host, examples = [], current = null, py = null, duck = null, duckVersion = "
 let queue = Promise.resolve();
 const serial = (fn) => { const p = queue.then(fn, fn); queue = p.catch(() => {}); return p; };
 const check = (sql) => serial(async () => JSON.parse(await py.globals.get("check_json")(sql)));
+const audit = (rule, sql) => serial(async () => JSON.parse(await py.globals.get("break_json")(rule, sql, `sqlite in pyodide / duckdb ${duckVersion} wasm`, new Date().toISOString())));
 
 const VERDICT = {
   rewrite: ["good", "QueryMem rewrote the query with a verified rule, and DuckDB now returns the same rows as SQLite."],
@@ -29,6 +30,11 @@ const TRY = () => !!$("#ex-list");   // the playground page
 const HERO = () => !!$("#hero-cols"); // the landing page
 
 function setStatus(text, ready = false, state = ready ? "ready" : "busy") {
+  if ($("#break-badge")) {
+    $("#break-badge").dataset.state = state;
+    $("#break-badge").textContent = { ready: "ready", busy: "loading", error: "not loaded" }[state];
+    $("#break-run").disabled = $("#break-reset").disabled = !ready;
+  }
   if (!TRY()) return;
   $("#engine-status").textContent = text;
   $("#run-check").disabled = !ready;
@@ -98,6 +104,8 @@ async def _target(q):
     return json.loads(await js_duck(q))
 async def check_json(sql):
     return json.dumps(await playground.check(sql, DDL, _conn, lambda q: _src.execute(q).fetchall(), _target))
+async def break_json(rule, sql, engines, at):
+    return json.dumps(await playground.break_rule(rule, sql, DDL, _conn, lambda q: _src.execute(q).fetchall(), _target, engines, at), default=str)
 `);
   return p;
 }
@@ -243,6 +251,7 @@ export async function setup(api) {
   const heroEx = examples.find((e) => e.id === HERO_EXAMPLE) ?? examples[0];
   if (HERO()) heroShell(heroEx);
   if (TRY()) setupTry();
+  if ($("#break-rule")) setupBreak();
   setStatus("Loading SQLite, DuckDB, and the QueryMem converter in your browser. The first time takes about 10 seconds.");
   try {
     const t0 = performance.now();
@@ -268,4 +277,85 @@ function setupTry() {
   window.addEventListener("qm:state", showState);
   showState();
   pickExample(new URLSearchParams(location.search).get("example") || examples[0].id);
+}
+
+
+// ---- Break a rule yourself ----------------------------------------------------------------------
+
+// A starting test per rule: the first one breaks it, the others show a rule that holds.
+const BREAK_HINTS = {
+  "R-LIKE-ILIKE": ["SELECT 'É' LIKE 'é'", "Try 'É' LIKE 'é' (breaks it), then 'A' LIKE 'a' (holds)."],
+  "R-LIKE-ASCII-FOLD": ["SELECT 'É' LIKE 'é'", "The replacement folds only A to Z, like SQLite, so the accented case holds now."],
+  "R-CAST-TRUNC": ["SELECT CAST(-2.7 AS INTEGER), CAST(Total AS INTEGER) FROM Invoice LIMIT 3", "Negative numbers and real prices."],
+  "R-JULIANDAY": ["SELECT julianday('2024-02-29 23:59:59') - julianday('2024-02-28')", "Leap days and times of day."],
+  "R-TOTAL": ["SELECT total(Total) FROM Invoice WHERE BillingCountry = 'Atlantis'", "No rows at all."],
+  "R-GROUP-BY-PK": ["SELECT c.CustomerId, c.Email, COUNT(*) FROM Customer c JOIN Invoice i ON i.CustomerId = c.CustomerId GROUP BY c.CustomerId ORDER BY 1 LIMIT 3", "Columns of a table grouped by its key."],
+};
+
+function fillBreakRules() {
+  const rows = host.run(`MATCH (r:Rule)-[:FROM]->(:Dialect {id: 'sqlite'}) RETURN r.id AS id, r.status AS status, r.summary AS summary ORDER BY id`).rows;
+  const prev = $("#break-rule").value || "R-LIKE-ILIKE";
+  $("#break-rule").innerHTML = rows.map((r) => `<option value="${esc(r.id)}" data-summary="${esc(r.summary)}"${r.id === prev ? " selected" : ""}>${esc(r.id)} (${esc(r.status)})</option>`).join("");
+  if (!rows.some((r) => r.id === prev) && rows.length) $("#break-rule").value = rows.find((r) => r.status === "trusted")?.id ?? rows[0].id;
+  showBreakRule(false);
+}
+
+function showBreakRule(setSql = true) {
+  const opt = $("#break-rule").selectedOptions[0];
+  $("#break-summary").textContent = opt ? opt.dataset.summary : "";
+  const [sql, hint] = BREAK_HINTS[$("#break-rule").value] ?? ["", ""];
+  if (setSql && sql) $("#break-sql").value = sql;
+  $("#break-hint").textContent = hint;
+}
+
+function cypherWithParams(w) {
+  return esc(w.cypher).replace(/\$(\w+)/g, (m, k) => (k in w.params ? `<span class="pv">${esc(JSON.stringify(w.params[k]))}</span>` : m));
+}
+
+function renderBreak(r) {
+  if (r.error) { $("#break-out").innerHTML = `<p class="verdict bad">${esc(r.error)}</p>`; return; }
+  const rows = (x) => Array.isArray(x) ? (x.length ? x.map((row) => row.join(", ")).join(" · ") : "no rows") : `error: ${x}`;
+  const held = r.verdict === "PASS";
+  let h = `<p class="verdict ${held ? "good" : "bad"}"><strong>${held ? "held" : "broken"}</strong> ` +
+    (held ? `SQLite and DuckDB agree on your test with ${esc(r.rule)} applied, so it stays trusted. Your test is now part of its proof.`
+          : `SQLite and DuckDB disagree on your test with ${esc(r.rule)} applied, so QueryMem quarantined it and checked every report that used it again.`) +
+    (r.fired ? "" : ` (The rule did not fire on this SQL, so this tests plain transpile.)`) + `</p>`;
+  h += `<div class="cols2"><div class="col"><div class="engine">SQLite</div><div class="how">your test</div><p class="mono">${esc(rows(r.source))}</p></div>` +
+       `<div class="col${held ? " good" : " bad"}"><div class="engine">DuckDB</div><div class="how">with ${esc(r.rule)}</div><p class="mono">${esc(rows(r.target))}</p></div></div>`;
+  if (r.traversal) h += `<h4>Who used it: one traversal in Relate</h4><pre class="trav"><code>${esc(r.traversal.cypher.replace("$id", `'${r.rule}'`))}</code></pre>` +
+    `<p class="muted small">${r.traversal.rows} conversions in ${r.traversal.ms} ms, read from the Relate graph in this page.</p>`;
+  if (r.rechecked.length) {
+    const bad = r.rechecked.filter((x) => x.after !== "PASS").length;
+    h += `<h4>Blast radius: ${r.rechecked.length} reports used ${esc(r.rule)}; ${bad} now return wrong rows</h4><div class="scroll"><table><tr><th>Report</th><th>Before</th><th>After the re-check</th></tr>` +
+      r.rechecked.map((x) => `<tr class="${x.after !== "PASS" ? "row-bad" : ""}"><td class="mono">${esc(x.query)}</td><td>${esc(x.before)}</td><td>${esc(x.after)}</td></tr>`).join("") + `</table></div>`;
+  }
+  h += `<details class="writes"><summary>Relate stored ${r.writes.length} changes in the graph in this page: show the Cypher</summary><ol>${r.writes.map((w) => `<li><code>${cypherWithParams(w)}</code></li>`).join("")}</ol></details>`;
+  h += `<p class="muted small">Ask the graph below now sees your test. "Reset the graph" puts the published graph back.</p>`;
+  $("#break-out").innerHTML = h;
+}
+
+async function runBreak() {
+  if (!py || !duck) return;
+  $("#break-run").disabled = true;
+  $("#break-out").innerHTML = `<p class="muted">Running your test on SQLite and DuckDB…</p>`;
+  try {
+    const r = await audit($("#break-rule").value, $("#break-sql").value);
+    renderBreak(r);
+    host.refresh();
+    fillBreakRules();
+  } catch (e) {
+    $("#break-out").innerHTML = `<p class="verdict bad">${esc(String(e.message || e).split("\n").slice(-2).join(" "))}</p>`;
+  } finally {
+    $("#break-run").disabled = false;
+  }
+}
+
+function setupBreak() {
+  fillBreakRules();
+  showBreakRule(true);
+  $("#break-rule").addEventListener("change", () => showBreakRule(true));
+  $("#break-sql").addEventListener("keydown", (e) => { if (e.key === "Enter") runBreak(); });
+  $("#break-run").addEventListener("click", runBreak);
+  $("#break-reset").addEventListener("click", () => { host.reset(); fillBreakRules(); $("#break-out").innerHTML = `<p class="muted">The graph is back to the published state.</p>`; });
+  window.addEventListener("qm:state", () => fillBreakRules());
 }

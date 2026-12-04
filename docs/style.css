@@ -295,3 +295,18 @@ footer a { color: var(--ink); }
 .stateline { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
 .stepper.compact { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; padding: 3px; gap: 2px; background: var(--surface-2); }
 .stepper.compact button { min-height: 30px; padding: 0 10px; font-size: 13px; }
+
+/* ---- Break a rule ---- */
+#break-rule { font: 13px/1.2 var(--mono); padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--win, #fff); color: var(--ink); max-width: 100%; }
+#break-sql { flex: 1; min-width: 0; font: 14px/1.4 var(--mono); border: 0; background: transparent; color: var(--ink); padding: 2px 4px; }
+#break .sqlline { display: flex; align-items: center; gap: 8px; }
+.cols2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid var(--line); margin: 12px 0; }
+.cols2 .col:first-child { border-left: 0; }
+.trav { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-2); padding: 10px 12px; margin: 6px 0 4px; font-size: 13px; }
+@media (max-width: 560px) { .cols2 { grid-template-columns: 1fr; } .cols2 .col { border-left: 0; } }
+.writes { margin-top: 12px; }
+.writes summary { cursor: pointer; color: var(--brand); }
+.writes ol { margin: 8px 0 0; padding-left: 22px; font-size: 12px; }
+.writes li { margin: 4px 0; }
+.writes code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.writes .pv { color: var(--brand); }
