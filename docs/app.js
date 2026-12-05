@@ -152,6 +152,17 @@ function renderResults() {
   }).join("");
 }
 
+function renderWorkloads() {
+  const rows = data.workloads ?? [], n = (v) => esc(v.toLocaleString("en-US"));
+  const repo = "https://github.com/XuechunHHH/querymem-relate/blob/main/";
+  $("#workloads").innerHTML = `<thead><tr><th scope="col">Workload</th><th scope="col">Queries</th>
+    <th scope="col">Plain transpile: wrong rows</th><th scope="col">Plain transpile: fails</th>
+    <th scope="col">QueryMem fixes</th><th scope="col">Explains</th><th scope="col">Unexplained</th><th scope="col">Breaks</th></tr></thead><tbody>` +
+    rows.map((w) => `<tr><th scope="row"><a href="${repo}${esc(w.reports[0])}">${esc(w.label)}</a>${w.held_out ? " <span class=\"muted\">held out</span>" : ""}</th>
+      <td>${n(w.queries)}</td><td class="bad">${n(w.wrong)}</td><td class="bad">${n(w.failed)}</td>
+      <td class="good">${n(w.fixed)}</td><td>${n(w.explained)}</td><td>${n(w.unexplained)}</td><td>${n(w.broken)}</td></tr>`).join("") + "</tbody>";
+}
+
 // ---- Knowledge list ----
 
 function renderKnowledge() {
@@ -461,6 +472,7 @@ async function main() {
     return;
   }
   if ($("#hero")) renderResults();
+  if ($("#workloads")) renderWorkloads();
   if (ASKS()) {
     $("#questions").innerHTML = ASK.map((a) => `<button type="button" class="preset" data-q="${esc(a.id)}" aria-pressed="false">${esc(a.label)}</button>`).join("");
     $("#questions").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => setAsk(b.dataset.q)));

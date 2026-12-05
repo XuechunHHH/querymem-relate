@@ -52,6 +52,13 @@
     </div>
   </section>
 
+  <section id="tested" class="section wrap" aria-labelledby="tested-h">
+    <p class="eyebrow">Tested</p>
+    <h2 id="tested-h">7,780 queries, most written by other people.</h2>
+    <p class="lede">Chinook is the demo database. Spider is a public text-to-SQL benchmark of SQLite queries on 154 databases; its train split is held out, run once without changes. Sakila was held out for its first run, and this row is the run after learning from it. Every number comes from a report in the repo, built on Linux in CI.</p>
+    <div class="scroll"><table id="workloads"></table></div>
+  </section>
+
   <section class="section wrap cta" aria-labelledby="cta-h">
     <p class="eyebrow">Try it</p>
     <h2 id="cta-h">Run your own query on both engines.</h2>
@@ -90,8 +97,9 @@
 </main>
 
 <footer class="wrap">
-  Data: <code>data/querymem.rl</code>, exported by <code>querymem export-web</code>. The workload is the public
-  <a href="https://github.com/lerocha/chinook-database">Chinook</a> database. Engine: <code>@relate/relate-wasm@1.5.0</code>
+  Data: <code>data/querymem.rl</code>, exported by <code>querymem export-web</code>. Workloads: the public
+  <a href="https://github.com/lerocha/chinook-database">Chinook</a> and <a href="https://github.com/jOOQ/sakila">Sakila</a> databases, and
+  <a href="https://yale-lily.github.io/spider">Spider</a> (CC BY-SA 4.0). Engine: <code>@relate/relate-wasm@1.5.0</code>
   (Apache-2.0), served from <code>docs/vendor/</code>.
 </footer>
 <script type="module" src="app.js"></script>
