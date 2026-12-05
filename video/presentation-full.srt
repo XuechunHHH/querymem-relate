@@ -3,63 +3,63 @@
 Every company runs on reports. Sales. Customers. Revenue.
 
 2
-00:00:03,889 --> 00:00:07,729
+00:00:03,895 --> 00:00:07,735
 Behind every report is a database query, written in SQL.
 
 3
-00:00:07,952 --> 00:00:13,499
+00:00:07,973 --> 00:00:13,520
 Teams move those queries to faster databases, and AI agents now rewrite them in minutes.
 
 4
-00:00:13,730 --> 00:00:14,889
+00:00:13,751 --> 00:00:14,910
 Here's the catch.
 
 5
-00:00:15,111 --> 00:00:19,500
+00:00:15,148 --> 00:00:19,536
 The query still runs. No error. No warning. And it gives a different answer.
 
 6
-00:00:19,730 --> 00:00:25,643
+00:00:19,774 --> 00:00:25,687
 On a real test database, plain translation got 13 of 60 reports wrong. Silently.
 
 7
-00:00:25,873 --> 00:00:28,270
+00:00:25,925 --> 00:00:28,322
 So how do you trust an agent's rewrite?
 
 8
-00:00:28,508 --> 00:00:34,786
+00:00:28,560 --> 00:00:34,838
 Meet QueryMem: memory for coding agents, kept in Relate. One small graph file. No server.
 
 9
-00:00:35,016 --> 00:00:39,283
+00:00:35,068 --> 00:00:39,334
 One real report in it: customers whose last name starts with g.
 
 10
-00:00:39,508 --> 00:00:45,929
+00:00:39,560 --> 00:00:45,980
 Converting it adds a Conversion node, linked to the report and to the rule it used: LIKE becomes ILIKE.
 
 11
-00:00:46,159 --> 00:00:51,299
+00:00:46,210 --> 00:00:51,351
 The rule's proof is Test nodes, each with Run nodes on SQLite and DuckDB.
 
 12
-00:00:51,524 --> 00:00:56,054
+00:00:51,576 --> 00:00:56,107
 A new test, a capital E with an accent, fails. The rule is quarantined.
 
 13
-00:00:56,286 --> 00:01:02,584
+00:00:56,338 --> 00:01:02,636
 Who relied on it? One Cypher query along the USED edges: four reports, in under a millisecond.
 
 14
-00:01:02,810 --> 00:01:09,616
+00:01:02,862 --> 00:01:09,668
 Each is checked again. A new Conversion revises the old one, so the history stays in the graph. Three now break.
 
 15
-00:01:09,841 --> 00:01:15,814
+00:01:09,893 --> 00:01:15,867
 A replacement must pass every old test, the counterexample too. It does. The three match again.
 
 16
-00:01:16,048 --> 00:01:20,334
+00:01:16,100 --> 00:01:20,387
 Across 60 reports: 10 fixed, 5 explained, none broken.
 
 17

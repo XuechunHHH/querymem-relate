@@ -63,11 +63,45 @@ def build(store: Path = graph.DEFAULT_STORE) -> dict:
             r = json.loads(f.read_text())
             results[r["pair"]] = {"headline": r["headline"], "totals": r["totals"]}
     return {
+        "workloads": workloads(),
         "demo": {"rule": demo.RULE, "replacement": demo.REPLACEMENT, "counterexample": demo.COUNTEREXAMPLE},
         "impact_cypher": demo.IMPACT_CYPHER,
         "results": results,
         "snapshots": snaps,
     }
+
+
+WORKLOADS = [  # (label, held out, report files under workload/)
+    ("Chinook, both pairs", False, ["chinook/report.sqlite.json", "chinook/report.pg.json"]),
+    ("Sakila, both pairs", True, ["sakila/report.sqlite.json", "sakila/report.pg.json"]),
+    ("Spider dev, 20 databases", False, ["spider/report.dev.json"]),
+    ("Spider train, 134 databases", True, ["spider/report.train.json"]),
+]
+
+
+def workloads() -> list[dict]:
+    """One row per committed workload report, for the website's results table."""
+    out = []
+    for label, held_out, files in WORKLOADS:
+        paths = [workload.PACKAGE_ROOT / "workload" / f for f in files]
+        if not all(p.is_file() for p in paths):
+            continue
+        t: dict[str, int] = {}
+        for p in paths:
+            for k, v in json.loads(p.read_text())["totals"].items():
+                t[k] = t.get(k, 0) + v
+
+        def total(*parts: str) -> int:
+            return sum(v for k, v in t.items() if any(k.endswith(x) or k.startswith(x) for x in parts))
+
+        out.append({
+            "label": label, "held_out": held_out, "reports": [f"workload/{f}" for f in files],
+            "queries": sum(t.values()) - t.get("invalid_query", 0),
+            "wrong": total("silent_drift"), "failed": total("loud_failure"),
+            "fixed": total("_fixed_by_rule", "_fixed_by_types"), "explained": total("_explained"),
+            "unexplained": total("_unexplained"), "broken": t.get("broken_by_querymem", 0),
+        })
+    return out
 
 
 def write_play(docs: Path) -> dict:

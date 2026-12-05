@@ -128,6 +128,8 @@ class Presentation(Voiced):
         assert f"{t['wrong']} of {t['reports']}" in text("presentation", "h6"), t
         assert f"{t['fixed']} fixed, {t['explained']} explained" in text("presentation", "t7"), t
         assert t["broken"] == 0, t
+        from querymem_relate.export import workloads
+        spider = next(w for w in workloads() if w["label"].startswith("Spider train"))  # shown on screen, from its report
         line = self.line
 
         # ---- Part 1: the problem, fast -----------------------------------------------------------
@@ -307,13 +309,16 @@ class Presentation(Voiced):
             of = label(f"across {t['reports']} reports, on two pairs of real engines", 26, GREY_B).next_to(nums, DOWN, buff=0.6)
             self.play(FadeIn(nums), FadeIn(of), run_time=0.4)
             self.play(trackers[0].animate.set_value(t["fixed"]), trackers[1].animate.set_value(t["explained"]), run_time=1.4)
+            held = label(f"Spider, held out: {spider['queries']:,} queries by other people · {spider['fixed']:,} fixed · {spider['broken']} broken",
+                         26, SAME).next_to(of, DOWN, buff=0.45)
+            self.play(FadeIn(held, shift=UP * 0.15), run_time=0.5)
 
         if self.MAIN_ONLY:
             return  # assemble.py splices in the live playground recording, then EndCard
 
         # ---- Part 3: try it -----------------------------------------------------------------------
         with line("c1"):
-            self.play(FadeOut(nums), FadeOut(of), run_time=0.3)
+            self.play(FadeOut(nums), FadeOut(of), FadeOut(held), run_time=0.3)
             shot = ImageMobject(str(HERE / "assets" / "playground.png"))
             shot.height = 5.5
             shot.move_to(UP * 0.75)

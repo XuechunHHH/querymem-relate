@@ -219,10 +219,12 @@ def convert(sql: str, pair: Pair, setup: str = "", rules: list[Rule] | None = No
 
     statements = []
     for stmt in parsed:
+        # Gates see the typed statement, so a matcher can read declared types and keys.
+        stmt = _typed(stmt, schema, pair.source, keys)
         for gate in pair.gates:
             if gate.id not in out.gates and any(gate.match(n) for n in stmt.walk()):
                 out.gates.append(gate.id)
-        stmt = _apply_rules(_typed(stmt, schema, pair.source, keys), rules, pair.source, out.rules)
+        stmt = _apply_rules(stmt, rules, pair.source, out.rules)
         for trap in all_traps:
             if trap.id not in out.traps and any(trap.match(n) for n in stmt.walk()):
                 out.traps.append(trap.id)
