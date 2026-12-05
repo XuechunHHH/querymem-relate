@@ -127,8 +127,8 @@ The dev split (20 databases) is where the gaps showed. The train split (134 othe
 | Spider (Linux) | Queries | Plain: rows differ | Plain: fails | Fixed | Explained | Unexplained | Broken |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | dev, before the changes below | 1,034 | 32 | 347 | 53 | 92 | 234 | 1 |
-| dev, after | 1,034 | 10 | 347 | 326 | 6 | 25 | 0 |
-| train, held out | 6,626 | 48 | 2,150 | 1,974 | 89 | 135 | 2 |
+| dev, after | 1,034 | 11 | 347 | 327 | 6 | 25 | 0 |
+| train, held out | 6,626 | 48 | 2,150 | 1,976 | 74 | 148 | 2 |
 
 What the dev split taught it, each verified by `querymem seed` on both engines:
 
@@ -137,10 +137,10 @@ What the dev split taught it, each verified by `querymem seed` on both engines:
 - **`R-BARE-MINMAX`.** With exactly one `max()` or `min()`, SQLite takes the other bare columns from that row. The rule rewrites them to `arg_max()`/`arg_min()`.
 - **`R-TEXT-VS-NUMBER` and `R-AVG-TEXT`.** SQLite compares a TEXT column with a number as text, and averages numbers stored as text.
 - **`G-BARE-COLUMN`.** A bare column that no key and no single max/min determines comes from an arbitrary row in SQLite. No rewrite can match it, so it is a gate.
-- **Ties are not mismatches.** Under `ORDER BY ... LIMIT`, two engines may keep different tied rows, and SQL allows both. QueryMem now reruns the query on the source engine without LIMIT and with the sort keys, and accepts the target's rows only if they are a valid answer. 151 train queries counted as the same this way.
+- **Ties are not mismatches.** Under `ORDER BY ... LIMIT`, two engines may keep different tied rows, and SQL allows both. QueryMem now reruns the query on the source engine without LIMIT and with the sort keys, and accepts the target's rows only if they are a valid answer. 143 train queries counted as the same this way.
 - **Floats one unit apart in the last digit are equal.** Rounding each to 15 digits had split them.
 
-What is left is mostly data. Spider columns mix numbers with `''` or `'null'`, so the DuckDB column is VARCHAR, and `avg()` or `> 150` on it fails. 6 train databases (371 queries) did not load: sqlglot rejects DDL that SQLite accepts. Both broken train queries return rows that depend on which tied row the engine picks (`DISTINCT ... ORDER BY` a column not selected, and `LIMIT 1` inside a subquery), where the tie check does not reach yet. The full reports, every query with its bucket and both SQL texts, are `workload/spider/report.dev.json` and `report.train.json`.
+What is left is mostly data. Spider columns mix numbers with `''` or `'null'`, so the DuckDB column is VARCHAR, and `avg()` or `> 150` on it fails. 6 train databases (371 queries) did not load: sqlglot rejects DDL that SQLite accepts. Both broken train queries use `DISTINCT ... ORDER BY` a column they do not select, so which rows come back depends on the engine, and which queries land here changes between runs. The tie check does not cover DISTINCT yet. The full reports, every query with its bucket and both SQL texts, are `workload/spider/report.dev.json` and `report.train.json`.
 
 ## When a rule turns out wrong
 

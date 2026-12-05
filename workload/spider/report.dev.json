@@ -1,11 +1,11 @@
 {
  "split": "dev",
  "pair": "sqlite->duckdb",
- "headline": "1034 Spider dev queries on 20 databases (0 more do not run on SQLite). Plain transpile: 10 run but return different rows, 347 fail. QueryMem fixes 326 with verified rules and 0 by typed conversion, explains 6, leaves 25 unexplained, and breaks 0. 25 count as the same because the engines kept different rows that tie under ORDER BY, which SQL allows; the source engine checks each one.",
+ "headline": "1034 Spider dev queries on 20 databases (0 more do not run on SQLite). Plain transpile: 11 run but return different rows, 347 fail. QueryMem fixes 326 with verified rules and 1 by typed conversion, explains 6, leaves 25 unexplained, and breaks 0. 25 count as the same because the engines kept different rows that tie under ORDER BY, which SQL allows; the source engine checks each one.",
  "totals": {
-  "correct": 677,
+  "correct": 676,
   "silent_drift_fixed_by_rule": 2,
-  "silent_drift_fixed_by_types": 0,
+  "silent_drift_fixed_by_types": 1,
   "silent_drift_explained": 0,
   "silent_drift_unexplained": 8,
   "loud_failure_fixed_by_rule": 324,
@@ -18,12 +18,12 @@
  "ties": 25,
  "used": {
   "R-DQ-STRING": 213,
-  "G-BARE-COLUMN": 102,
   "R-GROUP-BY-PK": 96,
   "R-TEXT-VS-NUMBER": 21,
   "R-LIKE-ILIKE": 14,
   "T-ILIKE-UNICODE": 14,
   "R-AVG-TEXT": 10,
+  "G-BARE-COLUMN": 6,
   "R-BARE-MINMAX": 5
  },
  "databases": {
@@ -93,9 +93,9 @@
    "invalid_query": 0
   },
   "dog_kennels": {
-   "correct": 62,
+   "correct": 61,
    "silent_drift_fixed_by_rule": 0,
-   "silent_drift_fixed_by_types": 0,
+   "silent_drift_fixed_by_types": 1,
    "silent_drift_explained": 0,
    "silent_drift_unexplained": 0,
    "loud_failure_fixed_by_rule": 18,
@@ -289,7 +289,7 @@
   }
  },
  "skipped": {},
- "seconds": 122,
+ "seconds": 82,
  "queries": [
   {
    "db": "battle_death",
@@ -406,9 +406,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.id, T1.name FROM battle AS T1 JOIN ship AS T2 ON T1.id = T2.lost_in_battle JOIN death AS T3 ON T2.id = T3.caused_by_ship_id GROUP BY T1.id HAVING SUM(T3.killed) > 10",
    "target_sql": "SELECT t1.id AS id, ANY_VALUE(t1.name) AS name FROM battle AS t1 JOIN ship AS t2 ON t1.id = t2.lost_in_battle JOIN death AS t3 ON t2.id = t3.caused_by_ship_id GROUP BY t1.id HAVING SUM(t3.killed) > 10",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -425,9 +423,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.id, T2.name FROM death AS T1 JOIN ship AS t2 ON T1.caused_by_ship_id = T2.id GROUP BY T2.id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT t2.id AS id, ANY_VALUE(t2.name) AS name FROM death AS t1 JOIN ship AS t2 ON t1.caused_by_ship_id = t2.id GROUP BY t2.id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -551,9 +547,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.ContId, T1.Continent, COUNT(*) FROM CONTINENTS AS T1 JOIN COUNTRIES AS T2 ON T1.ContId = T2.Continent GROUP BY T1.ContId",
    "target_sql": "SELECT t1.contid AS contid, ANY_VALUE(t1.continent) AS continent, COUNT(*) AS _col_2 FROM continents AS t1 JOIN countries AS t2 ON t1.contid = t2.continent GROUP BY t1.contid",
    "plain_error": "Binder Error: column \"Continent\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -569,9 +563,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.ContId, T1.Continent, COUNT(*) FROM CONTINENTS AS T1 JOIN COUNTRIES AS T2 ON T1.ContId = T2.Continent GROUP BY T1.ContId",
    "target_sql": "SELECT t1.contid AS contid, ANY_VALUE(t1.continent) AS continent, COUNT(*) AS _col_2 FROM continents AS t1 JOIN countries AS t2 ON t1.contid = t2.continent GROUP BY t1.contid",
    "plain_error": "Binder Error: column \"Continent\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -613,9 +605,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.FullName, T1.Id, COUNT(*) FROM CAR_MAKERS AS T1 JOIN MODEL_LIST AS T2 ON T1.Id = T2.Maker GROUP BY T1.Id",
    "target_sql": "SELECT ANY_VALUE(t1.fullname) AS fullname, t1.id AS id, COUNT(*) AS _col_2 FROM car_makers AS t1 JOIN model_list AS t2 ON t1.id = t2.maker GROUP BY t1.id",
    "plain_error": "Binder Error: column \"FullName\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -631,9 +621,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.FullName, T1.Id, COUNT(*) FROM CAR_MAKERS AS T1 JOIN MODEL_LIST AS T2 ON T1.Id = T2.Maker GROUP BY T1.Id",
    "target_sql": "SELECT ANY_VALUE(t1.fullname) AS fullname, t1.id AS id, COUNT(*) AS _col_2 FROM car_makers AS t1 JOIN model_list AS t2 ON t1.id = t2.maker GROUP BY t1.id",
    "plain_error": "Binder Error: column \"FullName\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -805,9 +793,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.CountryName FROM CAR_MAKERS AS T1 JOIN COUNTRIES AS T2 ON T1.Country = T2.CountryId GROUP BY T1.Country ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t2.countryname) AS countryname FROM car_makers AS t1 JOIN countries AS t2 ON t1.country = t2.countryid GROUP BY t1.country ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"CountryName\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -823,9 +809,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.CountryName FROM CAR_MAKERS AS T1 JOIN COUNTRIES AS T2 ON T1.Country = T2.CountryId GROUP BY T1.Country ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t2.countryname) AS countryname FROM car_makers AS t1 JOIN countries AS t2 ON t1.country = t2.countryid GROUP BY t1.country ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"CountryName\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -841,9 +825,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT COUNT(*), t2.fullname FROM model_list AS t1 JOIN car_makers AS t2 ON t1.maker = t2.id GROUP BY t2.id",
    "target_sql": "SELECT COUNT(*) AS _col_0, ANY_VALUE(t2.fullname) AS fullname FROM model_list AS t1 JOIN car_makers AS t2 ON t1.maker = t2.id GROUP BY t2.id",
    "plain_error": "Binder Error: column \"fullname\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -859,9 +841,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT COUNT(*), T2.FullName, T2.id FROM MODEL_LIST AS T1 JOIN CAR_MAKERS AS T2 ON T1.Maker = T2.Id GROUP BY T2.id",
    "target_sql": "SELECT COUNT(*) AS _col_0, ANY_VALUE(t2.fullname) AS fullname, t2.id AS id FROM model_list AS t1 JOIN car_makers AS t2 ON t1.maker = t2.id GROUP BY t2.id",
    "plain_error": "Binder Error: column \"FullName\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -1039,9 +1019,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.CountryName, T1.CountryId FROM COUNTRIES AS T1 JOIN CAR_MAKERS AS T2 ON T1.CountryId = T2.Country GROUP BY T1.CountryId HAVING COUNT(*) >= 1",
    "target_sql": "SELECT ANY_VALUE(t1.countryname) AS countryname, t1.countryid AS countryid FROM countries AS t1 JOIN car_makers AS t2 ON t1.countryid = t2.country GROUP BY t1.countryid HAVING COUNT(*) >= 1",
    "plain_error": "Binder Error: column \"CountryName\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -1057,9 +1035,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.CountryName, T1.CountryId FROM COUNTRIES AS T1 JOIN CAR_MAKERS AS T2 ON T1.CountryId = T2.Country GROUP BY T1.CountryId HAVING COUNT(*) >= 1",
    "target_sql": "SELECT ANY_VALUE(t1.countryname) AS countryname, t1.countryid AS countryid FROM countries AS t1 JOIN car_makers AS t2 ON t1.countryid = t2.country GROUP BY t1.countryid HAVING COUNT(*) >= 1",
    "plain_error": "Binder Error: column \"CountryName\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -1399,9 +1375,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.FullName, T1.Id FROM CAR_MAKERS AS T1 JOIN MODEL_LIST AS T2 ON T1.Id = T2.Maker GROUP BY T1.Id HAVING COUNT(*) > 3",
    "target_sql": "SELECT ANY_VALUE(t1.fullname) AS fullname, t1.id AS id FROM car_makers AS t1 JOIN model_list AS t2 ON t1.id = t2.maker GROUP BY t1.id HAVING COUNT(*) > 3",
    "plain_error": "Binder Error: column \"FullName\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -1417,9 +1391,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.FullName, T1.Id FROM CAR_MAKERS AS T1 JOIN MODEL_LIST AS T2 ON T1.Id = T2.Maker GROUP BY T1.Id HAVING COUNT(*) > 3",
    "target_sql": "SELECT ANY_VALUE(t1.fullname) AS fullname, t1.id AS id FROM car_makers AS t1 JOIN model_list AS t2 ON t1.id = t2.maker GROUP BY t1.id HAVING COUNT(*) > 3",
    "plain_error": "Binder Error: column \"FullName\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -1747,9 +1719,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT t1.id, t1.maker FROM car_makers AS t1 JOIN model_list AS t2 ON t1.id = t2.maker GROUP BY t1.id HAVING COUNT(*) >= 2 INTERSECT SELECT t1.id, t1.maker FROM car_makers AS t1 JOIN model_list AS t2 ON t1.id = t2.maker JOIN car_names AS t3 ON t2.model = t3.model GROUP BY t1.id HAVING COUNT(*) > 3",
    "target_sql": "SELECT t1.id AS id, ANY_VALUE(t1.maker) AS maker FROM car_makers AS t1 JOIN model_list AS t2 ON t1.id = t2.maker GROUP BY t1.id HAVING COUNT(*) >= 2 INTERSECT SELECT t1.id AS id, ANY_VALUE(t1.maker) AS maker FROM car_makers AS t1 JOIN model_list AS t2 ON t1.id = t2.maker JOIN car_names AS t3 ON t2.model = t3.model GROUP BY t1.id HAVING COUNT(*) > 3",
    "plain_error": "Binder Error: column \"maker\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -1765,9 +1735,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.Id, T1.Maker FROM CAR_MAKERS AS T1 JOIN MODEL_LIST AS T2 ON T1.Id = T2.Maker GROUP BY T1.Id HAVING COUNT(*) >= 2 INTERSECT SELECT T1.Id, T1.Maker FROM CAR_MAKERS AS T1 JOIN MODEL_LIST AS T2 ON T1.Id = T2.Maker JOIN CAR_NAMES AS T3 ON T2.model = T3.model GROUP BY T1.Id HAVING COUNT(*) > 3",
    "target_sql": "SELECT t1.id AS id, ANY_VALUE(t1.maker) AS maker FROM car_makers AS t1 JOIN model_list AS t2 ON t1.id = t2.maker GROUP BY t1.id HAVING COUNT(*) >= 2 INTERSECT SELECT t1.id AS id, ANY_VALUE(t1.maker) AS maker FROM car_makers AS t1 JOIN model_list AS t2 ON t1.id = t2.maker JOIN car_names AS t3 ON t2.model = t3.model GROUP BY t1.id HAVING COUNT(*) > 3",
    "plain_error": "Binder Error: column \"Maker\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -1783,9 +1751,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.countryId, T1.CountryName FROM Countries AS T1 JOIN CAR_MAKERS AS T2 ON T1.CountryId = T2.Country GROUP BY T1.countryId HAVING COUNT(*) > 3 UNION SELECT T1.countryId, T1.CountryName FROM Countries AS T1 JOIN CAR_MAKERS AS T2 ON T1.CountryId = T2.Country JOIN MODEL_LIST AS T3 ON T2.Id = T3.Maker WHERE T3.Model = 'fiat'",
    "target_sql": "SELECT t1.countryid AS countryid, ANY_VALUE(t1.countryname) AS countryname FROM countries AS t1 JOIN car_makers AS t2 ON t1.countryid = t2.country GROUP BY t1.countryid HAVING COUNT(*) > 3 UNION SELECT t1.countryid AS countryid, t1.countryname AS countryname FROM countries AS t1 JOIN car_makers AS t2 ON t1.countryid = t2.country JOIN model_list AS t3 ON t2.id = t3.maker WHERE t3.model = 'fiat'",
    "plain_error": "Binder Error: column \"CountryName\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -1801,9 +1767,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT t1.countryid, t1.countryname FROM countries AS t1 JOIN car_makers AS t2 ON t1.countryid = t2.country GROUP BY t1.countryid HAVING COUNT(*) > 3 UNION SELECT t1.countryid, t1.countryname FROM countries AS t1 JOIN car_makers AS t2 ON t1.countryid = t2.country JOIN model_list AS t3 ON t2.id = t3.maker WHERE t3.model = 'fiat'",
    "target_sql": "SELECT t1.countryid AS countryid, ANY_VALUE(t1.countryname) AS countryname FROM countries AS t1 JOIN car_makers AS t2 ON t1.countryid = t2.country GROUP BY t1.countryid HAVING COUNT(*) > 3 UNION SELECT t1.countryid AS countryid, t1.countryname AS countryname FROM countries AS t1 JOIN car_makers AS t2 ON t1.countryid = t2.country JOIN model_list AS t3 ON t2.id = t3.maker WHERE t3.model = 'fiat'",
    "plain_error": "Binder Error: column \"countryname\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -2112,9 +2076,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.name, COUNT(*) FROM concert AS T1 JOIN stadium AS T2 ON T1.stadium_id = T2.stadium_id GROUP BY T1.stadium_id",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name, COUNT(*) AS _col_1 FROM concert AS t1 JOIN stadium AS t2 ON t1.stadium_id = t2.stadium_id GROUP BY t1.stadium_id",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -2130,9 +2092,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.name, COUNT(*) FROM concert AS T1 JOIN stadium AS T2 ON T1.stadium_id = T2.stadium_id GROUP BY T1.stadium_id",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name, COUNT(*) AS _col_1 FROM concert AS t1 JOIN stadium AS t2 ON t1.stadium_id = t2.stadium_id GROUP BY t1.stadium_id",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -2149,9 +2109,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.name, T2.capacity FROM concert AS T1 JOIN stadium AS T2 ON T1.stadium_id = T2.stadium_id WHERE T1.year >= 2014 GROUP BY T2.stadium_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name, ANY_VALUE(t2.capacity) AS capacity FROM concert AS t1 JOIN stadium AS t2 ON t1.stadium_id = t2.stadium_id WHERE t1.year >= '2014' GROUP BY t2.stadium_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: Cannot compare values of type VARCHAR and type INTEGER_LITERAL - an explicit cast is required"
@@ -2168,9 +2126,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT t2.name, t2.capacity FROM concert AS t1 JOIN stadium AS t2 ON t1.stadium_id = t2.stadium_id WHERE t1.year > 2013 GROUP BY t2.stadium_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name, ANY_VALUE(t2.capacity) AS capacity FROM concert AS t1 JOIN stadium AS t2 ON t1.stadium_id = t2.stadium_id WHERE t1.year > '2013' GROUP BY t2.stadium_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: Cannot compare values of type VARCHAR and type INTEGER_LITERAL - an explicit cast is required"
@@ -2180,7 +2136,6 @@
    "name": "dev_0026",
    "intent": "Which year has most number of concerts?",
    "bucket": "correct",
-   "ties": true,
    "plain": "PASS",
    "querymem": "PASS",
    "rules": [],
@@ -2194,6 +2149,7 @@
    "name": "dev_0027",
    "intent": "What is the year that had the most concerts?",
    "bucket": "correct",
+   "ties": true,
    "plain": "PASS",
    "querymem": "PASS",
    "rules": [],
@@ -2284,9 +2240,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.concert_name, T2.theme, COUNT(*) FROM singer_in_concert AS T1 JOIN concert AS T2 ON T1.concert_id = T2.concert_id GROUP BY T2.concert_id",
    "target_sql": "SELECT ANY_VALUE(t2.concert_name) AS concert_name, ANY_VALUE(t2.theme) AS theme, COUNT(*) AS _col_2 FROM singer_in_concert AS t1 JOIN concert AS t2 ON t1.concert_id = t2.concert_id GROUP BY t2.concert_id",
    "plain_error": "Binder Error: column \"concert_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -2302,9 +2256,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT t2.concert_name, t2.theme, COUNT(*) FROM singer_in_concert AS t1 JOIN concert AS t2 ON t1.concert_id = t2.concert_id GROUP BY t2.concert_id",
    "target_sql": "SELECT ANY_VALUE(t2.concert_name) AS concert_name, ANY_VALUE(t2.theme) AS theme, COUNT(*) AS _col_2 FROM singer_in_concert AS t1 JOIN concert AS t2 ON t1.concert_id = t2.concert_id GROUP BY t2.concert_id",
    "plain_error": "Binder Error: column \"concert_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -2320,9 +2272,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.name, COUNT(*) FROM singer_in_concert AS T1 JOIN singer AS T2 ON T1.singer_id = T2.singer_id GROUP BY T2.singer_id",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name, COUNT(*) AS _col_1 FROM singer_in_concert AS t1 JOIN singer AS t2 ON t1.singer_id = t2.singer_id GROUP BY t2.singer_id",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -2338,9 +2288,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.name, COUNT(*) FROM singer_in_concert AS T1 JOIN singer AS T2 ON T1.singer_id = T2.singer_id GROUP BY T2.singer_id",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name, COUNT(*) AS _col_1 FROM singer_in_concert AS t1 JOIN singer AS t2 ON t1.singer_id = t2.singer_id GROUP BY t2.singer_id",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -3085,9 +3033,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.template_id, T2.Template_Type_Code FROM Documents AS T1 JOIN Templates AS T2 ON T1.template_id = T2.template_id GROUP BY T1.template_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT t1.template_id AS template_id, ANY_VALUE(t2.template_type_code) AS template_type_code FROM documents AS t1 JOIN templates AS t2 ON t1.template_id = t2.template_id GROUP BY t1.template_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"Template_Type_Code\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -3104,9 +3050,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.template_id, T2.Template_Type_Code FROM Documents AS T1 JOIN Templates AS T2 ON T1.template_id = T2.template_id GROUP BY T1.template_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT t1.template_id AS template_id, ANY_VALUE(t2.template_type_code) AS template_type_code FROM documents AS t1 JOIN templates AS t2 ON t1.template_id = t2.template_id GROUP BY t1.template_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"Template_Type_Code\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -3914,9 +3858,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.document_id, T2.document_name, COUNT(*) FROM Paragraphs AS T1 JOIN Documents AS T2 ON T1.document_id = T2.document_id GROUP BY T1.document_id",
    "target_sql": "SELECT t1.document_id AS document_id, ANY_VALUE(t2.document_name) AS document_name, COUNT(*) AS _col_2 FROM paragraphs AS t1 JOIN documents AS t2 ON t1.document_id = t2.document_id GROUP BY t1.document_id",
    "plain_error": "Binder Error: column \"document_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -3932,9 +3874,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.document_id, T2.document_name, COUNT(*) FROM Paragraphs AS T1 JOIN Documents AS T2 ON T1.document_id = T2.document_id GROUP BY T1.document_id",
    "target_sql": "SELECT t1.document_id AS document_id, ANY_VALUE(t2.document_name) AS document_name, COUNT(*) AS _col_2 FROM paragraphs AS t1 JOIN documents AS t2 ON t1.document_id = t2.document_id GROUP BY t1.document_id",
    "plain_error": "Binder Error: column \"document_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -3976,9 +3916,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.document_id, T2.document_name FROM Paragraphs AS T1 JOIN Documents AS T2 ON T1.document_id = T2.document_id GROUP BY T1.document_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT t1.document_id AS document_id, ANY_VALUE(t2.document_name) AS document_name FROM paragraphs AS t1 JOIN documents AS t2 ON t1.document_id = t2.document_id GROUP BY t1.document_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"document_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -3994,9 +3932,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.document_id, T2.document_name FROM Paragraphs AS T1 JOIN Documents AS T2 ON T1.document_id = T2.document_id GROUP BY T1.document_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT t1.document_id AS document_id, ANY_VALUE(t2.document_name) AS document_name FROM paragraphs AS t1 JOIN documents AS t2 ON t1.document_id = t2.document_id GROUP BY t1.document_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"document_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -4150,9 +4086,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT professional_id, last_name, cell_number FROM Professionals WHERE state = 'Indiana' UNION SELECT T1.professional_id, T1.last_name, T1.cell_number FROM Professionals AS T1 JOIN Treatments AS T2 ON T1.professional_id = T2.professional_id GROUP BY T1.professional_id HAVING COUNT(*) > 2",
    "target_sql": "SELECT professionals.professional_id AS professional_id, professionals.last_name AS last_name, professionals.cell_number AS cell_number FROM professionals AS professionals WHERE professionals.state = 'Indiana' UNION SELECT t1.professional_id AS professional_id, ANY_VALUE(t1.last_name) AS last_name, ANY_VALUE(t1.cell_number) AS cell_number FROM professionals AS t1 JOIN treatments AS t2 ON t1.professional_id = t2.professional_id GROUP BY t1.professional_id HAVING COUNT(*) > 2",
    "plain_error": "Binder Error: column \"last_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -4168,9 +4102,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT professional_id, last_name, cell_number FROM Professionals WHERE state = 'Indiana' UNION SELECT T1.professional_id, T1.last_name, T1.cell_number FROM Professionals AS T1 JOIN Treatments AS T2 ON T1.professional_id = T2.professional_id GROUP BY T1.professional_id HAVING COUNT(*) > 2",
    "target_sql": "SELECT professionals.professional_id AS professional_id, professionals.last_name AS last_name, professionals.cell_number AS cell_number FROM professionals AS professionals WHERE professionals.state = 'Indiana' UNION SELECT t1.professional_id AS professional_id, ANY_VALUE(t1.last_name) AS last_name, ANY_VALUE(t1.cell_number) AS cell_number FROM professionals AS t1 JOIN treatments AS t2 ON t1.professional_id = t2.professional_id GROUP BY t1.professional_id HAVING COUNT(*) > 2",
    "plain_error": "Binder Error: column \"last_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -4264,9 +4196,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.owner_id, T2.first_name, T2.last_name FROM Dogs AS T1 JOIN Owners AS T2 ON T1.owner_id = T2.owner_id GROUP BY T1.owner_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT t1.owner_id AS owner_id, ANY_VALUE(t2.first_name) AS first_name, ANY_VALUE(t2.last_name) AS last_name FROM dogs AS t1 JOIN owners AS t2 ON t1.owner_id = t2.owner_id GROUP BY t1.owner_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"first_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -4282,9 +4212,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.owner_id, T2.first_name, T2.last_name FROM Dogs AS T1 JOIN Owners AS T2 ON T1.owner_id = T2.owner_id GROUP BY T1.owner_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT t1.owner_id AS owner_id, ANY_VALUE(t2.first_name) AS first_name, ANY_VALUE(t2.last_name) AS last_name FROM dogs AS t1 JOIN owners AS t2 ON t1.owner_id = t2.owner_id GROUP BY t1.owner_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"first_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -4300,9 +4228,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.professional_id, T1.role_code, T1.first_name FROM Professionals AS T1 JOIN Treatments AS T2 ON T1.professional_id = T2.professional_id GROUP BY T1.professional_id HAVING COUNT(*) >= 2",
    "target_sql": "SELECT t1.professional_id AS professional_id, ANY_VALUE(t1.role_code) AS role_code, ANY_VALUE(t1.first_name) AS first_name FROM professionals AS t1 JOIN treatments AS t2 ON t1.professional_id = t2.professional_id GROUP BY t1.professional_id HAVING COUNT(*) >= 2",
    "plain_error": "Binder Error: column \"role_code\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -4318,9 +4244,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.professional_id, T1.role_code, T1.first_name FROM Professionals AS T1 JOIN Treatments AS T2 ON T1.professional_id = T2.professional_id GROUP BY T1.professional_id HAVING COUNT(*) >= 2",
    "target_sql": "SELECT t1.professional_id AS professional_id, ANY_VALUE(t1.role_code) AS role_code, ANY_VALUE(t1.first_name) AS first_name FROM professionals AS t1 JOIN treatments AS t2 ON t1.professional_id = t2.professional_id GROUP BY t1.professional_id HAVING COUNT(*) >= 2",
    "plain_error": "Binder Error: column \"role_code\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -4362,9 +4286,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.owner_id, T1.last_name FROM Owners AS T1 JOIN Dogs AS T2 ON T1.owner_id = T2.owner_id JOIN Treatments AS T3 ON T2.dog_id = T3.dog_id GROUP BY T1.owner_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT t1.owner_id AS owner_id, ANY_VALUE(t1.last_name) AS last_name FROM owners AS t1 JOIN dogs AS t2 ON t1.owner_id = t2.owner_id JOIN treatments AS t3 ON t2.dog_id = t3.dog_id GROUP BY t1.owner_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"last_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -4380,9 +4302,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.owner_id, T1.last_name FROM Owners AS T1 JOIN Dogs AS T2 ON T1.owner_id = T2.owner_id JOIN Treatments AS T3 ON T2.dog_id = T3.dog_id GROUP BY T1.owner_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT t1.owner_id AS owner_id, ANY_VALUE(t1.last_name) AS last_name FROM owners AS t1 JOIN dogs AS t2 ON t1.owner_id = t2.owner_id JOIN treatments AS t3 ON t2.dog_id = t3.dog_id GROUP BY t1.owner_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"last_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -4398,9 +4318,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.treatment_type_description FROM Treatment_types AS T1 JOIN Treatments AS T2 ON T1.treatment_type_code = T2.treatment_type_code GROUP BY T1.treatment_type_code ORDER BY SUM(cost_of_treatment) ASC NULLS FIRST LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t1.treatment_type_description) AS treatment_type_description FROM treatment_types AS t1 JOIN treatments AS t2 ON t1.treatment_type_code = t2.treatment_type_code GROUP BY t1.treatment_type_code ORDER BY SUM(t2.cost_of_treatment) ASC NULLS FIRST LIMIT 1",
    "plain_error": "Binder Error: column \"treatment_type_description\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -4416,9 +4334,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.treatment_type_description FROM Treatment_types AS T1 JOIN Treatments AS T2 ON T1.treatment_type_code = T2.treatment_type_code GROUP BY T1.treatment_type_code ORDER BY SUM(cost_of_treatment) ASC NULLS FIRST LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t1.treatment_type_description) AS treatment_type_description FROM treatment_types AS t1 JOIN treatments AS t2 ON t1.treatment_type_code = t2.treatment_type_code GROUP BY t1.treatment_type_code ORDER BY SUM(t2.cost_of_treatment) ASC NULLS FIRST LIMIT 1",
    "plain_error": "Binder Error: column \"treatment_type_description\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -4434,9 +4350,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.owner_id, T1.zip_code FROM Owners AS T1 JOIN Dogs AS T2 ON T1.owner_id = T2.owner_id JOIN Treatments AS T3 ON T2.dog_id = T3.dog_id GROUP BY T1.owner_id ORDER BY SUM(T3.cost_of_treatment) DESC LIMIT 1",
    "target_sql": "SELECT t1.owner_id AS owner_id, ANY_VALUE(t1.zip_code) AS zip_code FROM owners AS t1 JOIN dogs AS t2 ON t1.owner_id = t2.owner_id JOIN treatments AS t3 ON t2.dog_id = t3.dog_id GROUP BY t1.owner_id ORDER BY SUM(t3.cost_of_treatment) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"zip_code\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -4452,9 +4366,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.owner_id, T1.zip_code FROM Owners AS T1 JOIN Dogs AS T2 ON T1.owner_id = T2.owner_id JOIN Treatments AS T3 ON T2.dog_id = T3.dog_id GROUP BY T1.owner_id ORDER BY SUM(T3.cost_of_treatment) DESC LIMIT 1",
    "target_sql": "SELECT t1.owner_id AS owner_id, ANY_VALUE(t1.zip_code) AS zip_code FROM owners AS t1 JOIN dogs AS t2 ON t1.owner_id = t2.owner_id JOIN treatments AS t3 ON t2.dog_id = t3.dog_id GROUP BY t1.owner_id ORDER BY SUM(t3.cost_of_treatment) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"zip_code\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -4470,9 +4382,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.professional_id, T1.cell_number FROM Professionals AS T1 JOIN Treatments AS T2 ON T1.professional_id = T2.professional_id GROUP BY T1.professional_id HAVING COUNT(*) >= 2",
    "target_sql": "SELECT t1.professional_id AS professional_id, ANY_VALUE(t1.cell_number) AS cell_number FROM professionals AS t1 JOIN treatments AS t2 ON t1.professional_id = t2.professional_id GROUP BY t1.professional_id HAVING COUNT(*) >= 2",
    "plain_error": "Binder Error: column \"cell_number\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -4488,9 +4398,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.professional_id, T1.cell_number FROM Professionals AS T1 JOIN Treatments AS T2 ON T1.professional_id = T2.professional_id GROUP BY T1.professional_id HAVING COUNT(*) >= 2",
    "target_sql": "SELECT t1.professional_id AS professional_id, ANY_VALUE(t1.cell_number) AS cell_number FROM professionals AS t1 JOIN treatments AS t2 ON t1.professional_id = t2.professional_id GROUP BY t1.professional_id HAVING COUNT(*) >= 2",
    "plain_error": "Binder Error: column \"cell_number\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -4629,8 +4537,8 @@
    "db": "dog_kennels",
    "name": "dev_0954",
    "intent": "List the names of the dogs of the rarest breed and the treatment dates of them.",
-   "bucket": "correct",
-   "plain": "PASS",
+   "bucket": "silent_drift_fixed_by_types",
+   "plain": "MISMATCH",
    "querymem": "PASS",
    "rules": [],
    "traps": [],
@@ -5500,9 +5408,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT t1.name FROM employee AS t1 JOIN evaluation AS t2 ON t1.Employee_ID = t2.Employee_ID GROUP BY t2.Employee_ID ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t1.name) AS name FROM employee AS t1 JOIN evaluation AS t2 ON t1.employee_id = t2.employee_id GROUP BY t2.employee_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -5518,9 +5424,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT t1.name FROM employee AS t1 JOIN evaluation AS t2 ON t1.Employee_ID = t2.Employee_ID GROUP BY t2.Employee_ID ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t1.name) AS name FROM employee AS t1 JOIN evaluation AS t2 ON t1.employee_id = t2.employee_id GROUP BY t2.employee_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -5590,9 +5494,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT t2.name FROM hiring AS t1 JOIN shop AS t2 ON t1.shop_id = t2.shop_id GROUP BY t1.shop_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name FROM hiring AS t1 JOIN shop AS t2 ON t1.shop_id = t2.shop_id GROUP BY t1.shop_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -5608,9 +5510,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT t2.name FROM hiring AS t1 JOIN shop AS t2 ON t1.shop_id = t2.shop_id GROUP BY t1.shop_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name FROM hiring AS t1 JOIN shop AS t2 ON t1.shop_id = t2.shop_id GROUP BY t1.shop_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -7108,9 +7008,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT t1.id, t1.name, t1.age FROM visitor AS t1 JOIN visit AS t2 ON t1.id = t2.visitor_id GROUP BY t1.id HAVING COUNT(*) > 1",
    "target_sql": "SELECT t1.id AS id, ANY_VALUE(t1.name) AS name, ANY_VALUE(t1.age) AS age FROM visitor AS t1 JOIN visit AS t2 ON t1.id = t2.visitor_id GROUP BY t1.id HAVING COUNT(*) > 1",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -7126,9 +7024,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT t2.visitor_id, t1.name, t1.Level_of_membership FROM visitor AS t1 JOIN visit AS t2 ON t1.id = t2.visitor_id GROUP BY t2.visitor_id ORDER BY SUM(t2.Total_spent) DESC LIMIT 1",
    "target_sql": "SELECT t2.visitor_id AS visitor_id, ANY_VALUE(t1.name) AS name, ANY_VALUE(t1.level_of_membership) AS level_of_membership FROM visitor AS t1 JOIN visit AS t2 ON t1.id = t2.visitor_id GROUP BY t2.visitor_id ORDER BY SUM(t2.total_spent) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -7144,9 +7040,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT t2.Museum_ID, t1.name FROM museum AS t1 JOIN visit AS t2 ON t1.Museum_ID = t2.Museum_ID GROUP BY t2.Museum_ID ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT t2.museum_id AS museum_id, ANY_VALUE(t1.name) AS name FROM museum AS t1 JOIN visit AS t2 ON t1.museum_id = t2.museum_id GROUP BY t2.museum_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -7562,9 +7456,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.name, COUNT(*) FROM Friend AS T1 JOIN Highschooler AS T2 ON T1.student_id = T2.id GROUP BY T1.student_id",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name, COUNT(*) AS _col_1 FROM friend AS t1 JOIN highschooler AS t2 ON t1.student_id = t2.id GROUP BY t1.student_id",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -7580,9 +7472,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.name, COUNT(*) FROM Friend AS T1 JOIN Highschooler AS T2 ON T1.student_id = T2.id GROUP BY T1.student_id",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name, COUNT(*) AS _col_1 FROM friend AS t1 JOIN highschooler AS t2 ON t1.student_id = t2.id GROUP BY t1.student_id",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -7598,9 +7488,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.name FROM Friend AS T1 JOIN Highschooler AS T2 ON T1.student_id = T2.id GROUP BY T1.student_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name FROM friend AS t1 JOIN highschooler AS t2 ON t1.student_id = t2.id GROUP BY t1.student_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -7616,9 +7504,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.name FROM Friend AS T1 JOIN Highschooler AS T2 ON T1.student_id = T2.id GROUP BY T1.student_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name FROM friend AS t1 JOIN highschooler AS t2 ON t1.student_id = t2.id GROUP BY t1.student_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -7634,9 +7520,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.name FROM Friend AS T1 JOIN Highschooler AS T2 ON T1.student_id = T2.id GROUP BY T1.student_id HAVING COUNT(*) >= 3",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name FROM friend AS t1 JOIN highschooler AS t2 ON t1.student_id = t2.id GROUP BY t1.student_id HAVING COUNT(*) >= 3",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -7652,9 +7536,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.name FROM Friend AS T1 JOIN Highschooler AS T2 ON T1.student_id = T2.id GROUP BY T1.student_id HAVING COUNT(*) >= 3",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name FROM friend AS t1 JOIN highschooler AS t2 ON t1.student_id = t2.id GROUP BY t1.student_id HAVING COUNT(*) >= 3",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -7864,9 +7746,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.name, COUNT(*) FROM Likes AS T1 JOIN Highschooler AS T2 ON T1.student_id = T2.id GROUP BY T1.student_id",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name, COUNT(*) AS _col_1 FROM likes AS t1 JOIN highschooler AS t2 ON t1.student_id = t2.id GROUP BY t1.student_id",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -7882,9 +7762,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.name, COUNT(*) FROM Likes AS T1 JOIN Highschooler AS T2 ON T1.student_id = T2.id GROUP BY T1.student_id",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name, COUNT(*) AS _col_1 FROM likes AS t1 JOIN highschooler AS t2 ON t1.student_id = t2.id GROUP BY t1.student_id",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -7900,9 +7778,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.name FROM Likes AS T1 JOIN Highschooler AS T2 ON T1.student_id = T2.id GROUP BY T1.student_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name FROM likes AS t1 JOIN highschooler AS t2 ON t1.student_id = t2.id GROUP BY t1.student_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -7918,9 +7794,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.name FROM Likes AS T1 JOIN Highschooler AS T2 ON T1.student_id = T2.id GROUP BY T1.student_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name FROM likes AS t1 JOIN highschooler AS t2 ON t1.student_id = t2.id GROUP BY t1.student_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -7936,9 +7810,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.name FROM Likes AS T1 JOIN Highschooler AS T2 ON T1.student_id = T2.id GROUP BY T1.student_id HAVING COUNT(*) >= 2",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name FROM likes AS t1 JOIN highschooler AS t2 ON t1.student_id = t2.id GROUP BY t1.student_id HAVING COUNT(*) >= 2",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -7954,9 +7826,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.name FROM Likes AS T1 JOIN Highschooler AS T2 ON T1.student_id = T2.id GROUP BY T1.student_id HAVING COUNT(*) >= 2",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name FROM likes AS t1 JOIN highschooler AS t2 ON t1.student_id = t2.id GROUP BY t1.student_id HAVING COUNT(*) >= 2",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -7972,9 +7842,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.name FROM Friend AS T1 JOIN Highschooler AS T2 ON T1.student_id = T2.id WHERE T2.grade > 5 GROUP BY T1.student_id HAVING COUNT(*) >= 2",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name FROM friend AS t1 JOIN highschooler AS t2 ON t1.student_id = t2.id WHERE t2.grade > 5 GROUP BY t1.student_id HAVING COUNT(*) >= 2",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -7990,9 +7858,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.name FROM Friend AS T1 JOIN Highschooler AS T2 ON T1.student_id = T2.id WHERE T2.grade > 5 GROUP BY T1.student_id HAVING COUNT(*) >= 2",
    "target_sql": "SELECT ANY_VALUE(t2.name) AS name FROM friend AS t1 JOIN highschooler AS t2 ON t1.student_id = t2.id WHERE t2.grade > 5 GROUP BY t1.student_id HAVING COUNT(*) >= 2",
    "plain_error": "Binder Error: column \"name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -8358,9 +8224,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.Name FROM conductor AS T1 JOIN orchestra AS T2 ON T1.Conductor_ID = T2.Conductor_ID GROUP BY T2.Conductor_ID HAVING COUNT(*) > 1",
    "target_sql": "SELECT ANY_VALUE(t1.name) AS name FROM conductor AS t1 JOIN orchestra AS t2 ON t1.conductor_id = t2.conductor_id GROUP BY t2.conductor_id HAVING COUNT(*) > 1",
    "plain_error": "Binder Error: column \"Name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -8376,9 +8240,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.Name FROM conductor AS T1 JOIN orchestra AS T2 ON T1.Conductor_ID = T2.Conductor_ID GROUP BY T2.Conductor_ID HAVING COUNT(*) > 1",
    "target_sql": "SELECT ANY_VALUE(t1.name) AS name FROM conductor AS t1 JOIN orchestra AS t2 ON t1.conductor_id = t2.conductor_id GROUP BY t2.conductor_id HAVING COUNT(*) > 1",
    "plain_error": "Binder Error: column \"Name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -8395,9 +8257,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.Name FROM conductor AS T1 JOIN orchestra AS T2 ON T1.Conductor_ID = T2.Conductor_ID GROUP BY T2.Conductor_ID ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t1.name) AS name FROM conductor AS t1 JOIN orchestra AS t2 ON t1.conductor_id = t2.conductor_id GROUP BY t2.conductor_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"Name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -8414,9 +8274,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.Name FROM conductor AS T1 JOIN orchestra AS T2 ON T1.Conductor_ID = T2.Conductor_ID GROUP BY T2.Conductor_ID ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t1.name) AS name FROM conductor AS t1 JOIN orchestra AS t2 ON t1.conductor_id = t2.conductor_id GROUP BY t2.conductor_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"Name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -8478,7 +8336,6 @@
    "name": "dev_0850",
    "intent": "Please show the record formats of orchestras in ascending order of count.",
    "bucket": "correct",
-   "ties": true,
    "plain": "PASS",
    "querymem": "PASS",
    "rules": [],
@@ -8492,6 +8349,7 @@
    "name": "dev_0851",
    "intent": "What are the major record formats of orchestras, sorted by their frequency?",
    "bucket": "correct",
+   "ties": true,
    "plain": "PASS",
    "querymem": "PASS",
    "rules": [],
@@ -8621,9 +8479,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT Year_of_Founded FROM orchestra AS T1 JOIN performance AS T2 ON T1.Orchestra_ID = T2.Orchestra_ID GROUP BY T2.Orchestra_ID HAVING COUNT(*) > 1",
    "target_sql": "SELECT ANY_VALUE(t1.year_of_founded) AS year_of_founded FROM orchestra AS t1 JOIN performance AS t2 ON t1.orchestra_id = t2.orchestra_id GROUP BY t2.orchestra_id HAVING COUNT(*) > 1",
    "plain_error": "Binder Error: column \"Year_of_Founded\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -8639,9 +8495,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT Year_of_Founded FROM orchestra AS T1 JOIN performance AS T2 ON T1.Orchestra_ID = T2.Orchestra_ID GROUP BY T2.Orchestra_ID HAVING COUNT(*) > 1",
    "target_sql": "SELECT ANY_VALUE(t1.year_of_founded) AS year_of_founded FROM orchestra AS t1 JOIN performance AS t2 ON t1.orchestra_id = t2.orchestra_id GROUP BY t2.orchestra_id HAVING COUNT(*) > 1",
    "plain_error": "Binder Error: column \"Year_of_Founded\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -9125,9 +8979,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.fname, T1.sex FROM student AS T1 JOIN has_pet AS T2 ON T1.stuid = T2.stuid GROUP BY T1.stuid HAVING COUNT(*) > 1",
    "target_sql": "SELECT ANY_VALUE(t1.fname) AS fname, ANY_VALUE(t1.sex) AS sex FROM student AS t1 JOIN has_pet AS t2 ON t1.stuid = t2.stuid GROUP BY t1.stuid HAVING COUNT(*) > 1",
    "plain_error": "Binder Error: column \"fname\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -9143,9 +8995,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.fname, T1.sex FROM student AS T1 JOIN has_pet AS T2 ON T1.stuid = T2.stuid GROUP BY T1.stuid HAVING COUNT(*) > 1",
    "target_sql": "SELECT ANY_VALUE(t1.fname) AS fname, ANY_VALUE(t1.sex) AS sex FROM student AS t1 JOIN has_pet AS t2 ON t1.stuid = t2.stuid GROUP BY t1.stuid HAVING COUNT(*) > 1",
    "plain_error": "Binder Error: column \"fname\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -9768,9 +9618,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.property_type_description FROM Properties AS T1 JOIN Ref_Property_Types AS T2 ON T1.property_type_code = T2.property_type_code GROUP BY T1.property_type_code",
    "target_sql": "SELECT ANY_VALUE(t2.property_type_description) AS property_type_description FROM properties AS t1 JOIN ref_property_types AS t2 ON t1.property_type_code = t2.property_type_code GROUP BY t1.property_type_code",
    "plain_error": "Binder Error: column \"property_type_description\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -10302,9 +10150,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.department_name, T1.department_id FROM Degree_Programs AS T1 JOIN Departments AS T2 ON T1.department_id = T2.department_id GROUP BY T1.department_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t2.department_name) AS department_name, t1.department_id AS department_id FROM degree_programs AS t1 JOIN departments AS t2 ON t1.department_id = t2.department_id GROUP BY t1.department_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"department_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -10320,9 +10166,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT t2.department_name, t1.department_id FROM degree_programs AS t1 JOIN departments AS t2 ON t1.department_id = t2.department_id GROUP BY t1.department_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t2.department_name) AS department_name, t1.department_id AS department_id FROM degree_programs AS t1 JOIN departments AS t2 ON t1.department_id = t2.department_id GROUP BY t1.department_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"department_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -10442,9 +10286,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.course_name, T1.course_id FROM Courses AS T1 JOIN Sections AS T2 ON T1.course_id = T2.course_id GROUP BY T1.course_id HAVING COUNT(*) <= 2",
    "target_sql": "SELECT ANY_VALUE(t1.course_name) AS course_name, t1.course_id AS course_id FROM courses AS t1 JOIN sections AS t2 ON t1.course_id = t2.course_id GROUP BY t1.course_id HAVING COUNT(*) <= 2",
    "plain_error": "Binder Error: column \"course_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -10460,9 +10302,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.course_name, T1.course_id FROM Courses AS T1 JOIN Sections AS T2 ON T1.course_id = T2.course_id GROUP BY T1.course_id HAVING COUNT(*) <= 2",
    "target_sql": "SELECT ANY_VALUE(t1.course_name) AS course_name, t1.course_id AS course_id FROM courses AS t1 JOIN sections AS t2 ON t1.course_id = t2.course_id GROUP BY t1.course_id HAVING COUNT(*) <= 2",
    "plain_error": "Binder Error: column \"course_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -10504,9 +10344,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.semester_name, T1.semester_id FROM Semesters AS T1 JOIN Student_Enrolment AS T2 ON T1.semester_id = T2.semester_id GROUP BY T1.semester_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t1.semester_name) AS semester_name, t1.semester_id AS semester_id FROM semesters AS t1 JOIN student_enrolment AS t2 ON t1.semester_id = t2.semester_id GROUP BY t1.semester_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"semester_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -10522,9 +10360,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.semester_name, T1.semester_id FROM Semesters AS T1 JOIN Student_Enrolment AS T2 ON T1.semester_id = T2.semester_id GROUP BY T1.semester_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t1.semester_name) AS semester_name, t1.semester_id AS semester_id FROM semesters AS t1 JOIN student_enrolment AS t2 ON t1.semester_id = t2.semester_id GROUP BY t1.semester_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"semester_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -10574,9 +10410,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.first_name, T1.middle_name, T1.last_name, T1.student_id FROM Students AS T1 JOIN Student_Enrolment AS T2 ON T1.student_id = T2.student_id GROUP BY T1.student_id HAVING COUNT(*) = 2",
    "target_sql": "SELECT ANY_VALUE(t1.first_name) AS first_name, ANY_VALUE(t1.middle_name) AS middle_name, ANY_VALUE(t1.last_name) AS last_name, t1.student_id AS student_id FROM students AS t1 JOIN student_enrolment AS t2 ON t1.student_id = t2.student_id GROUP BY t1.student_id HAVING COUNT(*) = 2",
    "plain_error": "Binder Error: column \"first_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -10592,9 +10426,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.first_name, T1.middle_name, T1.last_name, T1.student_id FROM Students AS T1 JOIN Student_Enrolment AS T2 ON T1.student_id = T2.student_id GROUP BY T1.student_id HAVING COUNT(*) = 2",
    "target_sql": "SELECT ANY_VALUE(t1.first_name) AS first_name, ANY_VALUE(t1.middle_name) AS middle_name, ANY_VALUE(t1.last_name) AS last_name, t1.student_id AS student_id FROM students AS t1 JOIN student_enrolment AS t2 ON t1.student_id = t2.student_id GROUP BY t1.student_id HAVING COUNT(*) = 2",
    "plain_error": "Binder Error: column \"first_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -10662,9 +10494,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.degree_program_id, T1.degree_summary_name FROM Degree_Programs AS T1 JOIN Student_Enrolment AS T2 ON T1.degree_program_id = T2.degree_program_id GROUP BY T1.degree_program_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT t1.degree_program_id AS degree_program_id, ANY_VALUE(t1.degree_summary_name) AS degree_summary_name FROM degree_programs AS t1 JOIN student_enrolment AS t2 ON t1.degree_program_id = t2.degree_program_id GROUP BY t1.degree_program_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"degree_summary_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -10680,9 +10510,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.degree_program_id, T1.degree_summary_name FROM Degree_Programs AS T1 JOIN Student_Enrolment AS T2 ON T1.degree_program_id = T2.degree_program_id GROUP BY T1.degree_program_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT t1.degree_program_id AS degree_program_id, ANY_VALUE(t1.degree_summary_name) AS degree_summary_name FROM degree_programs AS t1 JOIN student_enrolment AS t2 ON t1.degree_program_id = t2.degree_program_id GROUP BY t1.degree_program_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"degree_summary_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -10699,9 +10527,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.student_id, T1.first_name, T1.middle_name, T1.last_name, COUNT(*), T1.student_id FROM Students AS T1 JOIN Student_Enrolment AS T2 ON T1.student_id = T2.student_id GROUP BY T1.student_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT t1.student_id AS student_id, ANY_VALUE(t1.first_name) AS first_name, ANY_VALUE(t1.middle_name) AS middle_name, ANY_VALUE(t1.last_name) AS last_name, COUNT(*) AS _col_4, t1.student_id AS student_id FROM students AS t1 JOIN student_enrolment AS t2 ON t1.student_id = t2.student_id GROUP BY t1.student_id ORDER BY _col_4 DESC LIMIT 1",
    "plain_error": "Binder Error: column \"first_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -10718,9 +10544,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.student_id, T1.first_name, T1.middle_name, T1.last_name, COUNT(*), T1.student_id FROM Students AS T1 JOIN Student_Enrolment AS T2 ON T1.student_id = T2.student_id GROUP BY T1.student_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT t1.student_id AS student_id, ANY_VALUE(t1.first_name) AS first_name, ANY_VALUE(t1.middle_name) AS middle_name, ANY_VALUE(t1.last_name) AS last_name, COUNT(*) AS _col_4, t1.student_id AS student_id FROM students AS t1 JOIN student_enrolment AS t2 ON t1.student_id = t2.student_id GROUP BY t1.student_id ORDER BY _col_4 DESC LIMIT 1",
    "plain_error": "Binder Error: column \"first_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -10842,9 +10666,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.transcript_date, T1.transcript_id FROM Transcript_Contents AS T1 JOIN Transcripts AS T2 ON T1.transcript_id = T2.transcript_id GROUP BY T1.transcript_id HAVING COUNT(*) >= 2",
    "target_sql": "SELECT ANY_VALUE(t2.transcript_date) AS transcript_date, t1.transcript_id AS transcript_id FROM transcript_contents AS t1 JOIN transcripts AS t2 ON t1.transcript_id = t2.transcript_id GROUP BY t1.transcript_id HAVING COUNT(*) >= 2",
    "plain_error": "Binder Error: column \"transcript_date\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -10860,9 +10682,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.transcript_date, T1.transcript_id FROM Transcript_Contents AS T1 JOIN Transcripts AS T2 ON T1.transcript_id = T2.transcript_id GROUP BY T1.transcript_id HAVING COUNT(*) >= 2",
    "target_sql": "SELECT ANY_VALUE(t2.transcript_date) AS transcript_date, t1.transcript_id AS transcript_id FROM transcript_contents AS t1 JOIN transcripts AS t2 ON t1.transcript_id = t2.transcript_id GROUP BY t1.transcript_id HAVING COUNT(*) >= 2",
    "plain_error": "Binder Error: column \"transcript_date\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -10982,9 +10802,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.address_id, T1.line_1, T1.line_2 FROM Addresses AS T1 JOIN Students AS T2 ON T1.address_id = T2.current_address_id GROUP BY T1.address_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT t1.address_id AS address_id, ANY_VALUE(t1.line_1) AS line_1, ANY_VALUE(t1.line_2) AS line_2 FROM addresses AS t1 JOIN students AS t2 ON t1.address_id = t2.current_address_id GROUP BY t1.address_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"line_1\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -11000,9 +10818,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.address_id, T1.line_1, T1.line_2 FROM Addresses AS T1 JOIN Students AS T2 ON T1.address_id = T2.current_address_id GROUP BY T1.address_id ORDER BY COUNT(*) DESC LIMIT 1",
    "target_sql": "SELECT t1.address_id AS address_id, ANY_VALUE(t1.line_1) AS line_1, ANY_VALUE(t1.line_2) AS line_2 FROM addresses AS t1 JOIN students AS t2 ON t1.address_id = t2.current_address_id GROUP BY t1.address_id ORDER BY COUNT(*) DESC LIMIT 1",
    "plain_error": "Binder Error: column \"line_1\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -11150,9 +10966,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.transcript_date, T1.transcript_id FROM Transcript_Contents AS T1 JOIN Transcripts AS T2 ON T1.transcript_id = T2.transcript_id GROUP BY T1.transcript_id ORDER BY COUNT(*) ASC NULLS FIRST LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t2.transcript_date) AS transcript_date, t1.transcript_id AS transcript_id FROM transcript_contents AS t1 JOIN transcripts AS t2 ON t1.transcript_id = t2.transcript_id GROUP BY t1.transcript_id ORDER BY COUNT(*) ASC NULLS FIRST LIMIT 1",
    "plain_error": "Binder Error: column \"transcript_date\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -11168,9 +10982,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T2.transcript_date, T1.transcript_id FROM Transcript_Contents AS T1 JOIN Transcripts AS T2 ON T1.transcript_id = T2.transcript_id GROUP BY T1.transcript_id ORDER BY COUNT(*) ASC NULLS FIRST LIMIT 1",
    "target_sql": "SELECT ANY_VALUE(t2.transcript_date) AS transcript_date, t1.transcript_id AS transcript_id FROM transcript_contents AS t1 JOIN transcripts AS t2 ON t1.transcript_id = t2.transcript_id GROUP BY t1.transcript_id ORDER BY COUNT(*) ASC NULLS FIRST LIMIT 1",
    "plain_error": "Binder Error: column \"transcript_date\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -12297,9 +12109,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.contestant_number, T1.contestant_name FROM contestants AS T1 JOIN votes AS T2 ON T1.contestant_number = T2.contestant_number GROUP BY T1.contestant_number HAVING COUNT(*) >= 2",
    "target_sql": "SELECT t1.contestant_number AS contestant_number, ANY_VALUE(t1.contestant_name) AS contestant_name FROM contestants AS t1 JOIN votes AS t2 ON t1.contestant_number = t2.contestant_number GROUP BY t1.contestant_number HAVING COUNT(*) >= 2",
    "plain_error": "Binder Error: column \"contestant_name\" must appear in the GROUP BY clause or must be part of an aggregate function."
@@ -12315,9 +12125,7 @@
     "R-GROUP-BY-PK"
    ],
    "traps": [],
-   "gates": [
-    "G-BARE-COLUMN"
-   ],
+   "gates": [],
    "plain_sql": "SELECT T1.contestant_number, T1.contestant_name FROM contestants AS T1 JOIN votes AS T2 ON T1.contestant_number = T2.contestant_number GROUP BY T1.contestant_number ORDER BY COUNT(*) ASC NULLS FIRST LIMIT 1",
    "target_sql": "SELECT t1.contestant_number AS contestant_number, ANY_VALUE(t1.contestant_name) AS contestant_name FROM contestants AS t1 JOIN votes AS t2 ON t1.contestant_number = t2.contestant_number GROUP BY t1.contestant_number ORDER BY COUNT(*) ASC NULLS FIRST LIMIT 1",
    "plain_error": "Binder Error: column \"contestant_name\" must appear in the GROUP BY clause or must be part of an aggregate function."

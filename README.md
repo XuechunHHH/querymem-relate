@@ -23,8 +23,8 @@ Results, measured on Linux in CI:
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Chinook, both pairs | 60 | 15 | 10 | 5 | 0 | 0 |
 | Sakila, held out, both pairs | 60 | 16 | 13 | 3 | 0 | 0 |
-| [Spider](workload/spider) dev, 20 databases | 1,034 | 357 | 326 | 6 | 25 | 0 |
-| [Spider](workload/spider) train, 134 databases, held out | 6,626 | 2,198 | 1,974 | 89 | 135 | 2 |
+| [Spider](workload/spider) dev, 20 databases | 1,034 | 358 | 327 | 6 | 25 | 0 |
+| [Spider](workload/spider) train, 134 databases, held out | 6,626 | 2,198 | 1,976 | 74 | 148 | 2 |
 
 Spider is a public text-to-SQL benchmark: SQLite queries written by other people, on databases we did not design. Its dev split is where we found new rules. Its train split ran once, untuned. Most of what is left is data, not SQL: columns that mix numbers with `''` or `'null'`. [Results](docs/guide.md#results-on-a-real-workload).
 
