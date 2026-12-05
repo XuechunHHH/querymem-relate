@@ -2,7 +2,7 @@
 
 **Memory for coding agents that migrate SQL, kept as a Relate graph of proofs.** When an agent moves a query from SQLite or Postgres to DuckDB, QueryMem runs both versions and compares the rows. It fixes the query with rules it has verified, and records every rule, test, and run in one Relate file. When a rule turns out wrong, one Cypher traversal finds every report that relied on it.
 
-[![ci](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-113%20passing-brightgreen) ![relate](https://img.shields.io/badge/Relate-1.5%20single%20file-blue) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
+[![ci](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-117%20passing-brightgreen) ![relate](https://img.shields.io/badge/Relate-1.5%20single%20file-blue) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
 **[▶ 1:59 demo video](https://xuechunhhh.github.io/querymem-relate/)** · **[Playground: run your own query in the browser, nothing to install](https://xuechunhhh.github.io/querymem-relate/play.html)** · **[Full guide](docs/guide.md)**
 
@@ -17,11 +17,20 @@ QueryMem keeps proof, not just rules. These relationships matter:
 - **Rule → Test → Run.** Each rule is linked to tests, and each test to runs on both engines. A rule is trusted only because those runs agree.
 - **Conversion → Rule and Conversion → Query.** Each converted report records the rules it used. So when one counterexample breaks a rule, the graph answers which reports are affected, what they return now, and whether a replacement passes every old test.
 
-On 60 Chinook reports, QueryMem **fixes 10, explains 5, and breaks 0**. It also handles a held-out database it had never seen, Sakila: 60 reports with 0 unexplained after learning from its first run. [Results](docs/guide.md#results-on-a-real-workload).
+Results, measured on Linux in CI:
+
+| Workload | Queries | Plain transpile wrong or failing | QueryMem fixes | Explains | Unexplained | Breaks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Chinook, both pairs | 60 | 15 | 10 | 5 | 0 | 0 |
+| Sakila, held out, both pairs | 60 | 16 | 13 | 3 | 0 | 0 |
+| [Spider](workload/spider) dev, 20 databases | 1,034 | 357 | 326 | 6 | 25 | 0 |
+| [Spider](workload/spider) train, 134 databases, held out | 6,626 | 2,198 | 1,974 | 89 | 135 | 2 |
+
+Spider is a public text-to-SQL benchmark: SQLite queries written by other people, on databases we did not design. Its dev split is where we found new rules. Its train split ran once, untuned. Most of what is left is data, not SQL: columns that mix numbers with `''` or `'null'`. [Results](docs/guide.md#results-on-a-real-workload).
 
 ## How it uses Relate
 
-- **Mode:** single file, [`data/querymem.rl`](data/querymem.rl), 196 KB.
+- **Mode:** single file, [`data/querymem.rl`](data/querymem.rl), 200 KB.
 - **Why this mode:** the graph is the record of verification, so it should travel with the code.
   - One file commits to git, opens read-only for `check` and `why`, and rebuilds from scratch with `seed`.
   - The same graph loads in the browser through `@relate/relate-wasm`, where the playground writes to it live.
@@ -33,11 +42,11 @@ On 60 Chinook reports, QueryMem **fixes 10, explains 5, and breaks 0**. It also 
 (:Conversion)-[:REVISES]->(:Conversion)     (:Rule)-[:DEPRECATED_BY]->(:Rule)
 ```
 
-The blast radius of a broken rule is one traversal. Relate answers it in about 0.03 ms:
+The blast radius of a broken rule is one traversal. Relate answers it in about 0.03 ms (median of 50 runs):
 
 ```cypher
-MATCH (:Rule {id: $id})<-[:USED]-(c:Conversion)-[:CONVERTS]->(q:Query)<-[:HAS]-(w:Workload)
-RETURN w.id, q.name, c.verdict
+MATCH (:Rule {id: $id})<-[:USED]-(c:Conversion)-[:CONVERTS]->(q:Query)
+RETURN q.name, c.verdict
 ```
 
 ## Setup and run
