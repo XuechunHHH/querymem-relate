@@ -171,9 +171,9 @@ def order_keys(stmt: exp.Expression, schema: dict | None = None, dialect: str | 
     return keys
 
 
-def tie_probe(sql: str, dialect: str) -> tuple[str, int, list[int]] | None:
+def tie_probe(sql: str, dialect: str) -> tuple[str, int, list[int], bool] | None:
     """For a query with a top-level ORDER BY: the same query without LIMIT and with its sort keys
-    as extra output columns, its output width, and the indexes of the sort keys. differential.only_ties
+    as extra output columns, its output width, the indexes of the sort keys, and whether it is DISTINCT. differential.only_ties
     uses it to tell rows that tie on the sort keys from rows that really differ. With DISTINCT the
     probe keeps DISTINCT, so it has one row per output row and sort key; the caller must check that
     each output row has one sort key (workload._ties). None when the query has no ORDER BY, or has OFFSET."""
@@ -195,7 +195,7 @@ def tie_probe(sql: str, dialect: str) -> tuple[str, int, list[int]] | None:
             keys.append(len(stmt.expressions))
             stmt.append("expressions", exp.alias_(k.copy(), f"_qm_key{len(keys)}"))
     stmt.set("limit", None)
-    return stmt.sql(dialect=dialect), width, keys
+    return stmt.sql(dialect=dialect), width, keys, bool(stmt.args.get("distinct"))
 
 
 def convert(sql: str, pair: Pair, setup: str = "", rules: list[Rule] | None = None, traps: list | None = None,

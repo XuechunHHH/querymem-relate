@@ -153,7 +153,7 @@ def _ties(src, sql: str, pair: Pair, result: DiffResult) -> bool:
     except Exception:  # noqa: BLE001 - no probe, no tie verdict
         return False
     width = probe[1]
-    if len({tuple(r[:width]) for r in full}) != len(full):
+    if probe[3] and len({tuple(r[:width]) for r in full}) != len(full):
         return False  # DISTINCT, and an output row has more than one sort key: no defined order to check
     return only_ties(full, width, probe[2], result.target, pair.strict_types)
 
