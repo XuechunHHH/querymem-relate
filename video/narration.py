@@ -31,11 +31,10 @@ LINES = {
 
 # The presentation cut (video/presentation.md): a fast plain-language opening, then the graph story.
 PRESENTATION = {
-    "h1": ("Every company runs on reports. Sales. Customers. Revenue.", 1.15),
+    "h1": ("Every company runs on reports.", 1.1),
     "h2": ("Behind every report is a database query, written in SQL.", 1.15),
-    "h3": ("Teams move those queries to faster databases, and AI agents now rewrite them in minutes.", 1.15),
-    "h4": ("Here's the catch.", 1.0),
-    "h5": ("The query still runs. No error. No warning. And it gives a different answer.", 1.1),
+    "h3": ("Teams move them to faster databases, and AI agents rewrite them in minutes.", 1.15),
+    "h5": ("Here's the catch: the query still runs. No error. No warning. A different answer.", 1.1),
     "h6": ("On a real test database, plain translation got 13 of 60 reports wrong. Silently.", 1.1),
     "h7": ("So how do you trust an agent's rewrite?", 1.0),
     "r1": ("Meet QueryMem: memory for coding agents, kept in Relate. One small graph file. No server.", 1.05,
@@ -48,8 +47,8 @@ PRESENTATION = {
     "r6": ("Who relied on it? One Cypher query along the USED edges: four reports, in under a millisecond.", 1.05),
     "r7": ("Each is checked again. A new Conversion revises the old one, so the history stays in the graph. Three now break.", 1.05),
     "r8": ("A replacement must pass every old test, the counterexample too. It does. The three match again.", 1.05),
-    "t7": ("Across 60 reports: 10 fixed, 5 explained, none broken.", 1.0),
-    "c1": ("Try it in your browser. Pick a query, change one value, run it on both engines. Nothing to install.", 1.05),
+    "t7": ("On 6,626 held-out queries by other people, it fixes 1,976 of the 2,198 plain translation gets wrong.", 1.15),
+    "c1": ("Try it in your browser. Nothing to install.", 1.05),
     "c2": ("QueryMem on Relate. Memory your agent can check.", 0.95, "Query Mem on Relate. Memory your agent can check."),
 }
 

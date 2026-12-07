@@ -23,7 +23,7 @@ from narration import SCRIPTS  # noqa: E402
 
 V = HERE / "media" / "videos" / "presentation" / "1080p60"
 OUT = HERE / "media" / "presentation-full.mp4"
-SPEED = 1.05  # the whole cut, picture and voice (pitch kept), so it fits the 2-minute limit
+SPEED = 1.08  # the whole cut, picture and voice (pitch kept), so it fits the 2-minute limit
 
 
 def srt_cues(path: Path) -> list[tuple[float, float, str]]:

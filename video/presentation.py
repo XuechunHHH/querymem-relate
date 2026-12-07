@@ -126,10 +126,12 @@ class Presentation(Voiced):
         # The narration says these numbers out loud; refuse to render a video that disagrees with the repo.
         from narration import text
         assert f"{t['wrong']} of {t['reports']}" in text("presentation", "h6"), t
-        assert f"{t['fixed']} fixed, {t['explained']} explained" in text("presentation", "t7"), t
         assert t["broken"] == 0, t
         from querymem_relate.export import workloads
-        spider = next(w for w in workloads() if w["label"].startswith("Spider train"))  # shown on screen, from its report
+        # The held-out number is the first run on Spider train, before anything was learned from it.
+        spider = next(w for w in workloads() if w["label"].startswith("Spider train") and w["first_run"])
+        said = text("presentation", "t7")
+        assert all(f"{spider[k]:,}" in said for k in ("queries", "fixed")) and f"{spider['wrong'] + spider['failed']:,}" in said, spider
         line = self.line
 
         # ---- Part 1: the problem, fast -----------------------------------------------------------
@@ -139,7 +141,7 @@ class Presentation(Voiced):
             words = VGroup(*[big(w, 64, c) for w, c in (("Sales.", BLUE_C), ("Customers.", TEAL), ("Revenue.", YELLOW))]).arrange(RIGHT, buff=0.7).shift(DOWN * 0.4)
             for w in words:
                 self.play(FadeIn(w, scale=1.4), run_time=0.35)
-                self.wait(0.25)
+                self.wait(0.1)
         with line("h2"):
             card = RoundedRectangle(corner_radius=0.2, width=6, height=3.2, color=GREY_B, stroke_width=2.5)
             title = label("Revenue by country", 30).next_to(card.get_top(), DOWN, buff=0.35)
@@ -163,16 +165,12 @@ class Presentation(Voiced):
             self.play(FadeIn(queries), FadeIn(count), FadeIn(agent), run_time=0.4)
             self.play(LaggedStart(*[q.animate.move_to(dst.get_left() + LEFT * 0.4 + UP * (0.5 - i * 0.25)) for i, q in enumerate(queries)], lag_ratio=0.2),
                       count_v.animate.set_value(1000), run_time=2.2)
-        with line("h4"):
-            self.play(*[FadeOut(m) for m in (src, dst, queries, count, agent)], run_time=0.2)
-            catch = big("Here's the catch.", 80)
-            self.play(FadeIn(catch, scale=1.2), run_time=0.3)
         with line("h5"):
             q = label("WHERE LastName LIKE 'g%'", 44, mono=True).shift(UP * 1.4)
             a = VGroup(label("SQLite", 32, BLUE_C), big("7 customers", 44)).arrange(DOWN, buff=0.2)
             b = VGroup(label("DuckDB", 32, YELLOW), big("0 customers", 44, DIFF)).arrange(DOWN, buff=0.2)
             ab = VGroup(a, b).arrange(RIGHT, buff=2.5).shift(DOWN * 0.5)
-            self.play(FadeOut(catch), Write(q), run_time=0.6)
+            self.play(*[FadeOut(m) for m in (src, dst, queries, count, agent)], Write(q), run_time=0.6)
             self.play(FadeIn(a, shift=UP * 0.2), run_time=0.4)
             self.play(FadeIn(b, shift=UP * 0.2), run_time=0.4)
             self.play(Create(SurroundingRectangle(b[1], color=DIFF, buff=0.15)), run_time=0.5)
@@ -301,16 +299,16 @@ class Presentation(Voiced):
             trackers, cols = [], []
             for i, (c, lbl) in enumerate(((SAME, "fixed"), (TEAL, "explained"), (WHITE, "broken"))):
                 n, v = counter(0, 96, c)
-                x = (i - 1) * 4
+                x = (i - 1) * 4.2
                 n.add_updater(lambda m, x=x: m.move_to(RIGHT * x + UP * 1.1))
                 trackers.append(v)
                 cols.append(VGroup(n, label(lbl, 28, GREY_B).move_to(RIGHT * x + DOWN * 0.1)))
             nums = VGroup(*cols)
-            of = label(f"across {t['reports']} reports, on two pairs of real engines", 26, GREY_B).next_to(nums, DOWN, buff=0.6)
+            of = label(f"of {spider['wrong'] + spider['failed']:,} that plain transpile gets wrong, in {spider['queries']:,} held-out Spider queries",
+                       26, GREY_B).next_to(nums, DOWN, buff=0.6)
+            held = label(f"Chinook: {t['reports']} reports · {t['fixed']} fixed · {t['broken']} broken", 26, GREY_B).next_to(of, DOWN, buff=0.4)
             self.play(FadeIn(nums), FadeIn(of), run_time=0.4)
-            self.play(trackers[0].animate.set_value(t["fixed"]), trackers[1].animate.set_value(t["explained"]), run_time=1.4)
-            held = label(f"Spider, held out: {spider['queries']:,} queries by other people · {spider['fixed']:,} fixed · {spider['broken']} broken",
-                         26, SAME).next_to(of, DOWN, buff=0.45)
+            self.play(*[v.animate.set_value(spider[k]) for v, k in zip(trackers, ("fixed", "explained", "broken"))], run_time=1.6)
             self.play(FadeIn(held, shift=UP * 0.15), run_time=0.5)
 
         if self.MAIN_ONLY:
@@ -324,7 +322,7 @@ class Presentation(Voiced):
             shot.move_to(UP * 0.75)
             frame = SurroundingRectangle(shot, color=GREY_B, buff=0.05, stroke_width=2)
             self.play(FadeIn(shot, scale=0.9), Create(frame), run_time=0.8)
-            self.play(Group(shot, frame).animate.scale(1.04), run_time=3)
+            self.play(Group(shot, frame).animate.scale(1.04), run_time=1.8)
         with line("c2"):
             self.play(FadeOut(shot), FadeOut(frame), run_time=0.4)
             end = VGroup(big("QueryMem on Relate", 64), label("Memory your agent can check.", 32, GREY_B),

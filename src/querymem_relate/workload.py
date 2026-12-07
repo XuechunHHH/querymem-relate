@@ -176,9 +176,10 @@ def run(workload: Path, pair: Pair, store: Path = graph.DEFAULT_STORE, *, record
     # One loaded session for the whole workload, with a budget sized for every query.
     budget = engines.CHECK_TIMEOUT_S * (2 * len(queries) + 1)
     target_setup = read_target_fixture(workload, pair.target)
+    target_ddl = ddl_only(target_setup, pair.target) if target_setup is not None else None
     with engines.executors(pair.source, pair.target, setup, check_timeout=budget, target_setup=target_setup) as (src, tgt):
         for q in queries:
-            conv = convert(q.sql, pair, ddl, rules=trusted, traps=learned)
+            conv = convert(q.sql, pair, ddl, rules=trusted, traps=learned, target_setup=target_ddl)
             # With a target fixture, the setup is not converted, so what its DDL matched does not apply.
             skip = set(conv.from_setup) if target_setup is not None else set()
             traps = [t for t in conv.traps if status.get(t) == "confirmed" and t not in skip]

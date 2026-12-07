@@ -1251,6 +1251,24 @@ def test_ties_under_order_by_are_not_a_mismatch():
     assert tie_probe("SELECT DISTINCT g FROM t ORDER BY g", "sqlite") is None
 
 
+def test_mixed_column_gate_reads_the_target_schema():
+    src, tgt = "CREATE TABLE t(x INT, s TEXT);", "CREATE TABLE t(x VARCHAR, s VARCHAR);"
+    assert "G-MIXED-COLUMN" in convert("SELECT AVG(x) FROM t", SQLITE, src, target_setup=tgt).gates
+    assert "G-MIXED-COLUMN" in convert("SELECT s FROM t WHERE x > 3", SQLITE, src, target_setup=tgt).gates
+    # read as text, or with no target schema, it is not flagged
+    assert "G-MIXED-COLUMN" not in convert("SELECT x FROM t WHERE x = ''", SQLITE, src, target_setup=tgt).gates
+    assert "G-MIXED-COLUMN" not in convert("SELECT AVG(x) FROM t", SQLITE, src).gates
+
+
+def test_nondeterministic_order_traps():
+    setup = "CREATE TABLE t(a TEXT, b INT);"
+    assert "T-DISTINCT-HIDDEN-ORDER" in convert("SELECT DISTINCT a FROM t ORDER BY b", SQLITE, setup).traps
+    assert "T-DISTINCT-HIDDEN-ORDER" not in convert("SELECT DISTINCT a FROM t ORDER BY a", SQLITE, setup).traps
+    nested = "SELECT a FROM t WHERE a = (SELECT a FROM t GROUP BY a ORDER BY COUNT(*) LIMIT 1)"
+    assert "T-NESTED-LIMIT-TIES" in convert(nested, SQLITE, setup).traps
+    assert "T-NESTED-LIMIT-TIES" not in convert("SELECT a FROM t ORDER BY b LIMIT 1", SQLITE, setup).traps
+
+
 def test_floats_one_ulp_apart_are_equal():
     # 15-digit rounding splits these two (…538 and …539); a relative difference does not.
     assert rows_match([(70.94615384615385,)], [(70.94615384615386,)])

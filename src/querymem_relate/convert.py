@@ -45,8 +45,8 @@ def parse(sql: str, dialect: str) -> list[exp.Expression]:
     return [s for s in sqlglot.parse(sql, read=dialect) if s is not None] if sql.strip() else []
 
 
-def _mark_declared_types(stmt: exp.Expression, schema: dict, keys: dict | None = None) -> None:
-    """Record the setup-declared type on each column that reads a base table, and mark a column
+def _mark_declared_types(stmt: exp.Expression, schema: dict, keys: dict | None = None, field: str = "declared_type") -> None:
+    """Record the setup-declared type (in `meta[field]`) on each column that reads a base table, and mark a column
     that is its table's whole primary key (`pk`). sqlglot's annotated type also covers subquery and
     CTE columns, which it types by its own rules, not the engine's."""
     try:
@@ -62,7 +62,7 @@ def _mark_declared_types(stmt: exp.Expression, schema: dict, keys: dict | None =
             if isinstance(source, exp.Table) and source.name.lower() in types:
                 declared = types[source.name.lower()].get(col.name.lower())
                 if declared:
-                    col.meta["declared_type"] = declared
+                    col.meta[field] = declared
                 if keys.get(source.name.lower()) == (col.name.lower(),):
                     col.meta["pk"] = True
 
@@ -86,7 +86,7 @@ def _mark_strings(stmt: exp.Expression, schema: dict) -> None:
             col.meta["string"] = True
 
 
-def _typed(stmt: exp.Expression, schema: dict, dialect: str, keys: dict | None = None) -> exp.Expression:
+def _typed(stmt: exp.Expression, schema: dict, dialect: str, keys: dict | None = None, target_schema: dict | None = None) -> exp.Expression:
     """Annotate types in the source dialect. Column types need qualified columns, which need the schema."""
     for col in stmt.find_all(exp.Column):  # qualify() lowercases names, but a string keeps its case
         col.meta["raw"] = col.name
@@ -96,6 +96,8 @@ def _typed(stmt: exp.Expression, schema: dict, dialect: str, keys: dict | None =
             stmt = qualify(stmt, schema=schema, dialect=dialect, quote_identifiers=False, expand_stars=False,
                            validate_qualify_columns=False)
             _mark_declared_types(stmt, schema, keys)
+            if target_schema:  # a workload that ships its own target schema: the type the target column has
+                _mark_declared_types(stmt, target_schema, field="target_type")
         except Exception:  # noqa: BLE001 - an unknown table just means columns stay untyped
             pass
     _mark_strings(stmt, schema)
@@ -195,13 +197,16 @@ def tie_probe(sql: str, dialect: str) -> tuple[str, int, list[int]] | None:
     return stmt.sql(dialect=dialect), width, keys
 
 
-def convert(sql: str, pair: Pair, setup: str = "", rules: list[Rule] | None = None, traps: list | None = None) -> Conversion:
+def convert(sql: str, pair: Pair, setup: str = "", rules: list[Rule] | None = None, traps: list | None = None,
+            target_setup: str | None = None) -> Conversion:
     """Convert `sql`. `rules` restricts which rewrites apply (seed uses this to test one rule).
-    `traps` adds learned traps from the graph to the pair's code traps."""
+    `traps` adds learned traps from the graph to the pair's code traps. `target_setup` is the
+    target's own DDL, when the workload ships one, so matchers can read the target column types."""
     rules = pair.rules if rules is None else rules
     all_traps = [*pair.traps, *(traps or [])]
     schema = schema_from_setup(setup, pair.source)
     keys = primary_keys_from_setup(setup, pair.source)
+    target_schema = schema_from_setup(target_setup, pair.target) if target_setup else None
     out = Conversion(target_sql="", naive_sql=naive(sql, pair))
     parsed = parse(sql, pair.source)
     out.order_keys = order_keys(parsed[-1], schema, pair.source) if parsed else None
@@ -220,7 +225,7 @@ def convert(sql: str, pair: Pair, setup: str = "", rules: list[Rule] | None = No
     statements = []
     for stmt in parsed:
         # Gates see the typed statement, so a matcher can read declared types and keys.
-        stmt = _typed(stmt, schema, pair.source, keys)
+        stmt = _typed(stmt, schema, pair.source, keys, target_schema)
         for gate in pair.gates:
             if gate.id not in out.gates and any(gate.match(n) for n in stmt.walk()):
                 out.gates.append(gate.id)
