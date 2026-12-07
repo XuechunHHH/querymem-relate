@@ -174,11 +174,12 @@ def order_keys(stmt: exp.Expression, schema: dict | None = None, dialect: str | 
 def tie_probe(sql: str, dialect: str) -> tuple[str, int, list[int]] | None:
     """For a query with a top-level ORDER BY: the same query without LIMIT and with its sort keys
     as extra output columns, its output width, and the indexes of the sort keys. differential.only_ties
-    uses it to tell rows that tie on the sort keys from rows that really differ. None when the
-    query has no ORDER BY, or has DISTINCT or OFFSET, where extra columns would change the rows."""
+    uses it to tell rows that tie on the sort keys from rows that really differ. With DISTINCT the
+    probe keeps DISTINCT, so it has one row per output row and sort key; the caller must check that
+    each output row has one sort key (workload._ties). None when the query has no ORDER BY, or has OFFSET."""
     parsed = parse(sql, dialect)
     stmt = parsed[-1].copy() if parsed else None
-    if not isinstance(stmt, exp.Select) or not stmt.args.get("order") or stmt.args.get("distinct") or stmt.args.get("offset"):
+    if not isinstance(stmt, exp.Select) or not stmt.args.get("order") or stmt.args.get("offset"):
         return None
     if len(parsed) > 1 or any(isinstance(p, exp.Star) for p in stmt.expressions):
         return None

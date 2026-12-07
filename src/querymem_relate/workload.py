@@ -152,7 +152,10 @@ def _ties(src, sql: str, pair: Pair, result: DiffResult) -> bool:
         full = src(probe[0])
     except Exception:  # noqa: BLE001 - no probe, no tie verdict
         return False
-    return only_ties(full, probe[1], probe[2], result.target, pair.strict_types)
+    width = probe[1]
+    if len({tuple(r[:width]) for r in full}) != len(full):
+        return False  # DISTINCT, and an output row has more than one sort key: no defined order to check
+    return only_ties(full, width, probe[2], result.target, pair.strict_types)
 
 
 def run(workload: Path, pair: Pair, store: Path = graph.DEFAULT_STORE, *, record: bool = True) -> dict:

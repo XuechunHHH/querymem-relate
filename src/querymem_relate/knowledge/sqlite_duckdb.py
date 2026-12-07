@@ -75,14 +75,6 @@ def _mixed_column(n: exp.Expression) -> bool:
     return isinstance(p, (exp.Avg, exp.Sum, exp.Max, exp.Min, exp.Add, exp.Sub, exp.Mul, exp.Div, exp.Between, exp.In, exp.Ordered))
 
 
-def _hidden_distinct_order(n: exp.Expression) -> bool:
-    """SELECT DISTINCT ... ORDER BY an expression the select list does not have."""
-    if not isinstance(n, exp.Select) or not n.args.get("distinct") or not n.args.get("order"):
-        return False
-    shown = {e.sql() for p in n.expressions for e in (p, p.unalias())} | {p.alias_or_name for p in n.expressions}
-    return any(o.this.sql() not in shown and not (isinstance(o.this, exp.Literal) and o.this.is_int) for o in n.args["order"].expressions)
-
-
 def _nested_limit(n: exp.Expression) -> bool:
     """ORDER BY ... LIMIT inside a subquery or CTE, where the tie check cannot see the rows."""
     return isinstance(n, exp.Select) and bool(n.args.get("order")) and bool(n.args.get("limit")) and n.parent is not None
@@ -220,14 +212,6 @@ RULES = [
 ]
 
 TRAPS = [
-    Trap(
-        "T-DISTINCT-HIDDEN-ORDER",
-        "SELECT DISTINCT ordered by a column it does not select. SQL forbids it; SQLite and DuckDB accept "
-        "it, but when one output row comes from rows with different sort values, they order or keep it differently.",
-        _hidden_distinct_order,
-        [Test("SELECT DISTINCT a FROM t ORDER BY b LIMIT 2",
-              "CREATE TABLE t(a TEXT, b INT); INSERT INTO t VALUES ('s',2),('p',8),('r',1),('q',2),('q',2),('r',4),('p',8);")],
-    ),
     Trap(
         "T-NESTED-LIMIT-TIES",
         "ORDER BY ... LIMIT inside a subquery. When rows tie on the sort key, the engines can keep "

@@ -1248,7 +1248,7 @@ def test_ties_under_order_by_are_not_a_mismatch():
     assert only_ties(full, width, keys, [("b",)]) and not only_ties(full, width, keys, [("c",)])
     # without LIMIT, every group must be there, in key order
     assert only_ties(full, width, keys, [("b",), ("a",), ("c",)]) and not only_ties(full, width, keys, [("c",), ("a",), ("b",)])
-    assert tie_probe("SELECT DISTINCT g FROM t ORDER BY g", "sqlite") is None
+    assert tie_probe("SELECT g FROM t ORDER BY g OFFSET 1", "sqlite") is None
 
 
 def test_mixed_column_gate_reads_the_target_schema():
@@ -1262,8 +1262,6 @@ def test_mixed_column_gate_reads_the_target_schema():
 
 def test_nondeterministic_order_traps():
     setup = "CREATE TABLE t(a TEXT, b INT);"
-    assert "T-DISTINCT-HIDDEN-ORDER" in convert("SELECT DISTINCT a FROM t ORDER BY b", SQLITE, setup).traps
-    assert "T-DISTINCT-HIDDEN-ORDER" not in convert("SELECT DISTINCT a FROM t ORDER BY a", SQLITE, setup).traps
     nested = "SELECT a FROM t WHERE a = (SELECT a FROM t GROUP BY a ORDER BY COUNT(*) LIMIT 1)"
     assert "T-NESTED-LIMIT-TIES" in convert(nested, SQLITE, setup).traps
     assert "T-NESTED-LIMIT-TIES" not in convert("SELECT a FROM t ORDER BY b LIMIT 1", SQLITE, setup).traps
