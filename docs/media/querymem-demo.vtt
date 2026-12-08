@@ -17,11 +17,11 @@ Teams move them to faster databases, and AI agents rewrite them in minutes.
 Here's the catch: the query still runs. No error. No warning. A different answer.
 
 5
-00:00:15.586 --> 00:00:21.334
+00:00:15.587 --> 00:00:21.335
 On a real test database, plain translation got 13 of 60 reports wrong. Silently.
 
 6
-00:00:21.566 --> 00:00:23.897
+00:00:21.567 --> 00:00:23.897
 So how do you trust an agent's rewrite?
 
 7
@@ -29,35 +29,35 @@ So how do you trust an agent's rewrite?
 Meet QueryMem: memory for coding agents, kept in Relate. One small graph file. No server.
 
 8
-00:00:30.464 --> 00:00:34.612
+00:00:30.456 --> 00:00:34.605
 One real report in it: customers whose last name starts with g.
 
 9
-00:00:34.844 --> 00:00:41.085
+00:00:34.823 --> 00:00:41.066
 Converting it adds a Conversion node, linked to the report and to the rule it used: LIKE becomes ILIKE.
 
 10
-00:00:41.317 --> 00:00:46.314
+00:00:41.290 --> 00:00:46.287
 The rule's proof is Test nodes, each with Run nodes on SQLite and DuckDB.
 
 11
-00:00:46.545 --> 00:00:50.951
+00:00:46.506 --> 00:00:50.910
 A new test, a capital E with an accent, fails. The rule is quarantined.
 
 12
-00:00:51.182 --> 00:00:57.306
+00:00:51.135 --> 00:00:57.258
 Who relied on it? One Cypher query along the USED edges: four reports, in under a millisecond.
 
 13
-00:00:57.525 --> 00:01:04.142
+00:00:57.478 --> 00:01:04.095
 Each is checked again. A new Conversion revises the old one, so the history stays in the graph. Three now break.
 
 14
-00:01:04.373 --> 00:01:10.181
+00:01:04.314 --> 00:01:10.121
 A replacement must pass every old test, the counterexample too. It does. The three match again.
 
 15
-00:01:10.412 --> 00:01:21.474
+00:01:10.348 --> 00:01:21.410
 On 6.626 held-out queries by other people, it fixes 1.976 of the 2.198 plain translation gets wrong.
 
 16

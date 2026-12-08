@@ -1,28 +1,30 @@
 {
  "split": "dev",
  "pair": "sqlite->duckdb",
- "headline": "1034 Spider dev queries on 20 databases (0 more do not run on SQLite). Plain transpile: 11 run but return different rows, 347 fail. QueryMem fixes 326 with verified rules and 1 by typed conversion, explains 6, leaves 25 unexplained, and breaks 0. 25 count as the same because the engines kept different rows that tie under ORDER BY, which SQL allows; the source engine checks each one.",
+ "headline": "1034 Spider dev queries on 20 databases (0 more do not run on SQLite). Plain transpile: 10 run but return different rows, 347 fail. QueryMem fixes 326 with verified rules and 0 by typed conversion, explains 16, leaves 15 unexplained, and breaks 2. 26 count as the same because the engines kept different rows that tie under ORDER BY, which SQL allows; the source engine checks each one.",
  "totals": {
-  "correct": 676,
+  "correct": 675,
   "silent_drift_fixed_by_rule": 2,
-  "silent_drift_fixed_by_types": 1,
-  "silent_drift_explained": 0,
-  "silent_drift_unexplained": 8,
+  "silent_drift_fixed_by_types": 0,
+  "silent_drift_explained": 4,
+  "silent_drift_unexplained": 4,
   "loud_failure_fixed_by_rule": 324,
   "loud_failure_fixed_by_types": 0,
-  "loud_failure_explained": 6,
-  "loud_failure_unexplained": 17,
-  "broken_by_querymem": 0,
+  "loud_failure_explained": 12,
+  "loud_failure_unexplained": 11,
+  "broken_by_querymem": 2,
   "invalid_query": 0
  },
- "ties": 25,
+ "ties": 26,
  "used": {
   "R-DQ-STRING": 213,
   "R-GROUP-BY-PK": 96,
   "R-TEXT-VS-NUMBER": 21,
+  "G-MIXED-COLUMN": 21,
   "R-LIKE-ILIKE": 14,
   "T-ILIKE-UNICODE": 14,
   "R-AVG-TEXT": 10,
+  "T-NESTED-LIMIT-TIES": 6,
   "G-BARE-COLUMN": 6,
   "R-BARE-MINMAX": 5
  },
@@ -93,16 +95,16 @@
    "invalid_query": 0
   },
   "dog_kennels": {
-   "correct": 61,
+   "correct": 60,
    "silent_drift_fixed_by_rule": 0,
-   "silent_drift_fixed_by_types": 1,
+   "silent_drift_fixed_by_types": 0,
    "silent_drift_explained": 0,
    "silent_drift_unexplained": 0,
    "loud_failure_fixed_by_rule": 18,
    "loud_failure_fixed_by_types": 0,
    "loud_failure_explained": 0,
    "loud_failure_unexplained": 2,
-   "broken_by_querymem": 0,
+   "broken_by_querymem": 2,
    "invalid_query": 0
   },
   "employee_hire_evaluation": {
@@ -230,8 +232,8 @@
    "silent_drift_unexplained": 0,
    "loud_failure_fixed_by_rule": 18,
    "loud_failure_fixed_by_types": 0,
-   "loud_failure_explained": 0,
-   "loud_failure_unexplained": 2,
+   "loud_failure_explained": 2,
+   "loud_failure_unexplained": 0,
    "broken_by_querymem": 0,
    "invalid_query": 0
   },
@@ -278,18 +280,18 @@
    "correct": 48,
    "silent_drift_fixed_by_rule": 0,
    "silent_drift_fixed_by_types": 0,
-   "silent_drift_explained": 0,
-   "silent_drift_unexplained": 8,
+   "silent_drift_explained": 4,
+   "silent_drift_unexplained": 4,
    "loud_failure_fixed_by_rule": 0,
    "loud_failure_fixed_by_types": 0,
-   "loud_failure_explained": 2,
-   "loud_failure_unexplained": 4,
+   "loud_failure_explained": 6,
+   "loud_failure_unexplained": 0,
    "broken_by_querymem": 0,
    "invalid_query": 0
   }
  },
  "skipped": {},
- "seconds": 82,
+ "seconds": 144,
  "queries": [
   {
    "db": "battle_death",
@@ -1508,7 +1510,9 @@
    "plain": "PASS",
    "querymem": "PASS",
    "rules": [],
-   "traps": [],
+   "traps": [
+    "T-NESTED-LIMIT-TIES"
+   ],
    "gates": [],
    "plain_sql": "SELECT COUNT(*) FROM CARS_DATA WHERE Accelerate > (SELECT Accelerate FROM CARS_DATA ORDER BY Horsepower DESC LIMIT 1)",
    "target_sql": "SELECT COUNT(*) AS _col_0 FROM cars_data AS cars_data WHERE cars_data.accelerate > (SELECT cars_data.accelerate AS accelerate FROM cars_data AS cars_data ORDER BY cars_data.horsepower DESC LIMIT 1)"
@@ -1521,7 +1525,9 @@
    "plain": "PASS",
    "querymem": "PASS",
    "rules": [],
-   "traps": [],
+   "traps": [
+    "T-NESTED-LIMIT-TIES"
+   ],
    "gates": [],
    "plain_sql": "SELECT COUNT(*) FROM CARS_DATA WHERE Accelerate > (SELECT Accelerate FROM CARS_DATA ORDER BY Horsepower DESC LIMIT 1)",
    "target_sql": "SELECT COUNT(*) AS _col_0 FROM cars_data AS cars_data WHERE cars_data.accelerate > (SELECT cars_data.accelerate AS accelerate FROM cars_data AS cars_data ORDER BY cars_data.horsepower DESC LIMIT 1)"
@@ -2136,6 +2142,7 @@
    "name": "dev_0026",
    "intent": "Which year has most number of concerts?",
    "bucket": "correct",
+   "ties": true,
    "plain": "PASS",
    "querymem": "PASS",
    "rules": [],
@@ -2395,7 +2402,9 @@
    "plain": "PASS",
    "querymem": "PASS",
    "rules": [],
-   "traps": [],
+   "traps": [
+    "T-NESTED-LIMIT-TIES"
+   ],
    "gates": [],
    "plain_sql": "SELECT COUNT(*) FROM concert WHERE stadium_id = (SELECT stadium_id FROM stadium ORDER BY capacity DESC LIMIT 1)",
    "target_sql": "SELECT COUNT(*) AS _col_0 FROM concert AS concert WHERE concert.stadium_id = (SELECT stadium.stadium_id AS stadium_id FROM stadium AS stadium ORDER BY stadium.capacity DESC LIMIT 1)"
@@ -2408,7 +2417,9 @@
    "plain": "PASS",
    "querymem": "PASS",
    "rules": [],
-   "traps": [],
+   "traps": [
+    "T-NESTED-LIMIT-TIES"
+   ],
    "gates": [],
    "plain_sql": "SELECT COUNT(*) FROM concert WHERE stadium_id = (SELECT stadium_id FROM stadium ORDER BY capacity DESC LIMIT 1)",
    "target_sql": "SELECT COUNT(*) AS _col_0 FROM concert AS concert WHERE concert.stadium_id = (SELECT stadium.stadium_id AS stadium_id FROM stadium AS stadium ORDER BY stadium.capacity DESC LIMIT 1)"
@@ -4537,11 +4548,13 @@
    "db": "dog_kennels",
    "name": "dev_0954",
    "intent": "List the names of the dogs of the rarest breed and the treatment dates of them.",
-   "bucket": "silent_drift_fixed_by_types",
-   "plain": "MISMATCH",
-   "querymem": "PASS",
+   "bucket": "broken_by_querymem",
+   "plain": "PASS",
+   "querymem": "MISMATCH",
    "rules": [],
-   "traps": [],
+   "traps": [
+    "T-NESTED-LIMIT-TIES"
+   ],
    "gates": [],
    "plain_sql": "SELECT T1.name, T2.date_of_treatment FROM Dogs AS T1 JOIN Treatments AS T2 ON T1.dog_id = T2.dog_id WHERE T1.breed_code = (SELECT breed_code FROM Dogs GROUP BY breed_code ORDER BY COUNT(*) ASC NULLS FIRST LIMIT 1)",
    "target_sql": "SELECT t1.name AS name, t2.date_of_treatment AS date_of_treatment FROM dogs AS t1 JOIN treatments AS t2 ON t1.dog_id = t2.dog_id WHERE t1.breed_code = (SELECT dogs.breed_code AS breed_code FROM dogs AS dogs GROUP BY dogs.breed_code ORDER BY COUNT(*) ASC NULLS FIRST LIMIT 1)"
@@ -4550,11 +4563,13 @@
    "db": "dog_kennels",
    "name": "dev_0955",
    "intent": "Which dogs are of the rarest breed? Show their names and treatment dates.",
-   "bucket": "correct",
+   "bucket": "broken_by_querymem",
    "plain": "PASS",
-   "querymem": "PASS",
+   "querymem": "MISMATCH",
    "rules": [],
-   "traps": [],
+   "traps": [
+    "T-NESTED-LIMIT-TIES"
+   ],
    "gates": [],
    "plain_sql": "SELECT T1.name, T2.date_of_treatment FROM Dogs AS T1 JOIN Treatments AS T2 ON T1.dog_id = T2.dog_id WHERE T1.breed_code = (SELECT breed_code FROM Dogs GROUP BY breed_code ORDER BY COUNT(*) ASC NULLS FIRST LIMIT 1)",
    "target_sql": "SELECT t1.name AS name, t2.date_of_treatment AS date_of_treatment FROM dogs AS t1 JOIN treatments AS t2 ON t1.dog_id = t2.dog_id WHERE t1.breed_code = (SELECT dogs.breed_code AS breed_code FROM dogs AS dogs GROUP BY dogs.breed_code ORDER BY COUNT(*) ASC NULLS FIRST LIMIT 1)"
@@ -4850,7 +4865,9 @@
    "querymem": "PASS",
    "rules": [],
    "traps": [],
-   "gates": [],
+   "gates": [
+    "G-MIXED-COLUMN"
+   ],
    "plain_sql": "SELECT cost_of_treatment FROM Treatments ORDER BY date_of_treatment DESC LIMIT 1",
    "target_sql": "SELECT treatments.cost_of_treatment AS cost_of_treatment FROM treatments AS treatments ORDER BY treatments.date_of_treatment DESC LIMIT 1"
   },
@@ -4863,7 +4880,9 @@
    "querymem": "PASS",
    "rules": [],
    "traps": [],
-   "gates": [],
+   "gates": [
+    "G-MIXED-COLUMN"
+   ],
    "plain_sql": "SELECT cost_of_treatment FROM Treatments ORDER BY date_of_treatment DESC LIMIT 1",
    "target_sql": "SELECT treatments.cost_of_treatment AS cost_of_treatment FROM treatments AS treatments ORDER BY treatments.date_of_treatment DESC LIMIT 1"
   },
@@ -10722,7 +10741,9 @@
    "querymem": "PASS",
    "rules": [],
    "traps": [],
-   "gates": [],
+   "gates": [
+    "G-MIXED-COLUMN"
+   ],
    "plain_sql": "SELECT first_name, middle_name, last_name FROM Students ORDER BY date_first_registered ASC NULLS FIRST LIMIT 1",
    "target_sql": "SELECT students.first_name AS first_name, students.middle_name AS middle_name, students.last_name AS last_name FROM students AS students ORDER BY students.date_first_registered ASC NULLS FIRST LIMIT 1"
   },
@@ -10735,7 +10756,9 @@
    "querymem": "PASS",
    "rules": [],
    "traps": [],
-   "gates": [],
+   "gates": [
+    "G-MIXED-COLUMN"
+   ],
    "plain_sql": "SELECT first_name, middle_name, last_name FROM Students ORDER BY date_first_registered ASC NULLS FIRST LIMIT 1",
    "target_sql": "SELECT students.first_name AS first_name, students.middle_name AS middle_name, students.last_name AS last_name FROM students AS students ORDER BY students.date_first_registered ASC NULLS FIRST LIMIT 1"
   },
@@ -10748,7 +10771,9 @@
    "querymem": "PASS",
    "rules": [],
    "traps": [],
-   "gates": [],
+   "gates": [
+    "G-MIXED-COLUMN"
+   ],
    "plain_sql": "SELECT first_name, middle_name, last_name FROM Students ORDER BY date_left ASC NULLS FIRST LIMIT 1",
    "target_sql": "SELECT students.first_name AS first_name, students.middle_name AS middle_name, students.last_name AS last_name FROM students AS students ORDER BY students.date_left ASC NULLS FIRST LIMIT 1"
   },
@@ -10761,7 +10786,9 @@
    "querymem": "PASS",
    "rules": [],
    "traps": [],
-   "gates": [],
+   "gates": [
+    "G-MIXED-COLUMN"
+   ],
    "plain_sql": "SELECT first_name, middle_name, last_name FROM Students ORDER BY date_left ASC NULLS FIRST LIMIT 1",
    "target_sql": "SELECT students.first_name AS first_name, students.middle_name AS middle_name, students.last_name AS last_name FROM students AS students ORDER BY students.date_left ASC NULLS FIRST LIMIT 1"
   },
@@ -10827,12 +10854,14 @@
    "db": "student_transcripts_tracking",
    "name": "dev_0563",
    "intent": "On average, when were the transcripts printed?",
-   "bucket": "loud_failure_unexplained",
+   "bucket": "loud_failure_explained",
    "plain": "TARGET_ERROR",
    "querymem": "TARGET_ERROR",
    "rules": [],
    "traps": [],
-   "gates": [],
+   "gates": [
+    "G-MIXED-COLUMN"
+   ],
    "plain_sql": "SELECT AVG(transcript_date) FROM Transcripts",
    "target_sql": "SELECT AVG(transcripts.transcript_date) AS _col_0 FROM transcripts AS transcripts",
    "plain_error": "Binder Error: No function matches the given name and argument types 'avg(VARCHAR)'. You might need to add explicit type casts."
@@ -10841,12 +10870,14 @@
    "db": "student_transcripts_tracking",
    "name": "dev_0564",
    "intent": "What is the average transcript date?",
-   "bucket": "loud_failure_unexplained",
+   "bucket": "loud_failure_explained",
    "plain": "TARGET_ERROR",
    "querymem": "TARGET_ERROR",
    "rules": [],
    "traps": [],
-   "gates": [],
+   "gates": [
+    "G-MIXED-COLUMN"
+   ],
    "plain_sql": "SELECT AVG(transcript_date) FROM Transcripts",
    "target_sql": "SELECT AVG(transcripts.transcript_date) AS _col_0 FROM transcripts AS transcripts",
    "plain_error": "Binder Error: No function matches the given name and argument types 'avg(VARCHAR)'. You might need to add explicit type casts."
@@ -12068,7 +12099,9 @@
    "querymem": "PASS",
    "rules": [],
    "traps": [],
-   "gates": [],
+   "gates": [
+    "G-MIXED-COLUMN"
+   ],
    "plain_sql": "SELECT MAX(created) FROM votes WHERE state = 'CA'",
    "target_sql": "SELECT MAX(votes.created) AS _col_0 FROM votes AS votes WHERE votes.state = 'CA'"
   },
@@ -14356,12 +14389,14 @@
    "db": "wta_1",
    "name": "dev_0453",
    "intent": "Find the first name and country code of the oldest player.",
-   "bucket": "silent_drift_unexplained",
+   "bucket": "silent_drift_explained",
    "plain": "MISMATCH",
    "querymem": "MISMATCH",
    "rules": [],
    "traps": [],
-   "gates": [],
+   "gates": [
+    "G-MIXED-COLUMN"
+   ],
    "plain_sql": "SELECT first_name, country_code FROM players ORDER BY birth_date NULLS FIRST LIMIT 1",
    "target_sql": "SELECT players.first_name AS first_name, players.country_code AS country_code FROM players AS players ORDER BY players.birth_date NULLS FIRST LIMIT 1"
   },
@@ -14369,12 +14404,14 @@
    "db": "wta_1",
    "name": "dev_0454",
    "intent": "What is the first name and country code of the oldest player?",
-   "bucket": "silent_drift_unexplained",
+   "bucket": "silent_drift_explained",
    "plain": "MISMATCH",
    "querymem": "MISMATCH",
    "rules": [],
    "traps": [],
-   "gates": [],
+   "gates": [
+    "G-MIXED-COLUMN"
+   ],
    "plain_sql": "SELECT first_name, country_code FROM players ORDER BY birth_date NULLS FIRST LIMIT 1",
    "target_sql": "SELECT players.first_name AS first_name, players.country_code AS country_code FROM players AS players ORDER BY players.birth_date NULLS FIRST LIMIT 1"
   },
@@ -14382,12 +14419,14 @@
    "db": "wta_1",
    "name": "dev_0455",
    "intent": "List the first and last name of all players in the order of birth date.",
-   "bucket": "silent_drift_unexplained",
+   "bucket": "silent_drift_explained",
    "plain": "MISMATCH",
    "querymem": "MISMATCH",
    "rules": [],
    "traps": [],
-   "gates": [],
+   "gates": [
+    "G-MIXED-COLUMN"
+   ],
    "plain_sql": "SELECT first_name, last_name FROM players ORDER BY birth_date NULLS FIRST",
    "target_sql": "SELECT players.first_name AS first_name, players.last_name AS last_name FROM players AS players ORDER BY players.birth_date NULLS FIRST"
   },
@@ -14395,12 +14434,14 @@
    "db": "wta_1",
    "name": "dev_0456",
    "intent": "What are the full names of all players, sorted by birth date?",
-   "bucket": "silent_drift_unexplained",
+   "bucket": "silent_drift_explained",
    "plain": "MISMATCH",
    "querymem": "MISMATCH",
    "rules": [],
    "traps": [],
-   "gates": [],
+   "gates": [
+    "G-MIXED-COLUMN"
+   ],
    "plain_sql": "SELECT first_name, last_name FROM players ORDER BY birth_date NULLS FIRST",
    "target_sql": "SELECT players.first_name AS first_name, players.last_name AS last_name FROM players AS players ORDER BY players.birth_date NULLS FIRST"
   },
@@ -14414,7 +14455,9 @@
    "querymem": "PASS",
    "rules": [],
    "traps": [],
-   "gates": [],
+   "gates": [
+    "G-MIXED-COLUMN"
+   ],
    "plain_sql": "SELECT first_name, last_name FROM players WHERE hand = 'L' ORDER BY birth_date NULLS FIRST",
    "target_sql": "SELECT players.first_name AS first_name, players.last_name AS last_name FROM players AS players WHERE players.hand = 'L' ORDER BY players.birth_date NULLS FIRST"
   },
@@ -14428,7 +14471,9 @@
    "querymem": "PASS",
    "rules": [],
    "traps": [],
-   "gates": [],
+   "gates": [
+    "G-MIXED-COLUMN"
+   ],
    "plain_sql": "SELECT first_name, last_name FROM players WHERE hand = 'L' ORDER BY birth_date NULLS FIRST",
    "target_sql": "SELECT players.first_name AS first_name, players.last_name AS last_name FROM players AS players WHERE players.hand = 'L' ORDER BY players.birth_date NULLS FIRST"
   },
@@ -14441,7 +14486,9 @@
    "querymem": "PASS",
    "rules": [],
    "traps": [],
-   "gates": [],
+   "gates": [
+    "G-MIXED-COLUMN"
+   ],
    "plain_sql": "SELECT T1.country_code, T1.first_name FROM players AS T1 JOIN rankings AS T2 ON T1.player_id = T2.player_id ORDER BY T2.tours DESC LIMIT 1",
    "target_sql": "SELECT t1.country_code AS country_code, t1.first_name AS first_name FROM players AS t1 JOIN rankings AS t2 ON t1.player_id = t2.player_id ORDER BY t2.tours DESC LIMIT 1"
   },
@@ -14454,7 +14501,9 @@
    "querymem": "PASS",
    "rules": [],
    "traps": [],
-   "gates": [],
+   "gates": [
+    "G-MIXED-COLUMN"
+   ],
    "plain_sql": "SELECT T1.country_code, T1.first_name FROM players AS T1 JOIN rankings AS T2 ON T1.player_id = T2.player_id ORDER BY T2.tours DESC LIMIT 1",
    "target_sql": "SELECT t1.country_code AS country_code, t1.first_name AS first_name FROM players AS t1 JOIN rankings AS t2 ON t1.player_id = t2.player_id ORDER BY t2.tours DESC LIMIT 1"
   },
@@ -14572,12 +14621,14 @@
    "db": "wta_1",
    "name": "dev_0469",
    "intent": "Find the average ranking for each player and their first name.",
-   "bucket": "loud_failure_unexplained",
+   "bucket": "loud_failure_explained",
    "plain": "TARGET_ERROR",
    "querymem": "TARGET_ERROR",
    "rules": [],
    "traps": [],
-   "gates": [],
+   "gates": [
+    "G-MIXED-COLUMN"
+   ],
    "plain_sql": "SELECT AVG(ranking), T1.first_name FROM players AS T1 JOIN rankings AS T2 ON T1.player_id = T2.player_id GROUP BY T1.first_name",
    "target_sql": "SELECT AVG(t2.ranking) AS _col_0, t1.first_name AS first_name FROM players AS t1 JOIN rankings AS t2 ON t1.player_id = t2.player_id GROUP BY t1.first_name",
    "plain_error": "Conversion Error: Could not convert string '' to INT64 when casting from source column player_id"
@@ -14586,12 +14637,14 @@
    "db": "wta_1",
    "name": "dev_0470",
    "intent": "What are the first names of all players, and their average rankings?",
-   "bucket": "loud_failure_unexplained",
+   "bucket": "loud_failure_explained",
    "plain": "TARGET_ERROR",
    "querymem": "TARGET_ERROR",
    "rules": [],
    "traps": [],
-   "gates": [],
+   "gates": [
+    "G-MIXED-COLUMN"
+   ],
    "plain_sql": "SELECT AVG(ranking), T1.first_name FROM players AS T1 JOIN rankings AS T2 ON T1.player_id = T2.player_id GROUP BY T1.first_name",
    "target_sql": "SELECT AVG(t2.ranking) AS _col_0, t1.first_name AS first_name FROM players AS t1 JOIN rankings AS t2 ON t1.player_id = t2.player_id GROUP BY t1.first_name",
    "plain_error": "Conversion Error: Could not convert string '' to INT64 when casting from source column player_id"
@@ -14600,12 +14653,14 @@
    "db": "wta_1",
    "name": "dev_0471",
    "intent": "Find the total ranking points for each player and their first name.",
-   "bucket": "loud_failure_unexplained",
+   "bucket": "loud_failure_explained",
    "plain": "TARGET_ERROR",
    "querymem": "TARGET_ERROR",
    "rules": [],
    "traps": [],
-   "gates": [],
+   "gates": [
+    "G-MIXED-COLUMN"
+   ],
    "plain_sql": "SELECT SUM(ranking_points), T1.first_name FROM players AS T1 JOIN rankings AS T2 ON T1.player_id = T2.player_id GROUP BY T1.first_name",
    "target_sql": "SELECT SUM(t2.ranking_points) AS _col_0, t1.first_name AS first_name FROM players AS t1 JOIN rankings AS t2 ON t1.player_id = t2.player_id GROUP BY t1.first_name",
    "plain_error": "Conversion Error: Could not convert string '' to INT64 when casting from source column player_id"
@@ -14614,12 +14669,14 @@
    "db": "wta_1",
    "name": "dev_0472",
    "intent": "What are the first names of all players, and their total ranking points?",
-   "bucket": "loud_failure_unexplained",
+   "bucket": "loud_failure_explained",
    "plain": "TARGET_ERROR",
    "querymem": "TARGET_ERROR",
    "rules": [],
    "traps": [],
-   "gates": [],
+   "gates": [
+    "G-MIXED-COLUMN"
+   ],
    "plain_sql": "SELECT SUM(ranking_points), T1.first_name FROM players AS T1 JOIN rankings AS T2 ON T1.player_id = T2.player_id GROUP BY T1.first_name",
    "target_sql": "SELECT SUM(t2.ranking_points) AS _col_0, t1.first_name AS first_name FROM players AS t1 JOIN rankings AS t2 ON t1.player_id = t2.player_id GROUP BY t1.first_name",
    "plain_error": "Conversion Error: Could not convert string '' to INT64 when casting from source column player_id"

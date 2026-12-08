@@ -26,7 +26,7 @@ Three parts: a fast plain-language opening, one real report followed through the
 | 0:51 | "Who relied on it? One Cypher query along the USED edges: four reports, in under a millisecond." | The real Cypher; pulses along the edges; four reports; the measured time on Relate. |
 | 0:57 | "Each is checked again. A new Conversion revises the old one, so the history stays in the graph. Three now break." | A new `:Conversion` with `:REVISES`; three reports turn red. |
 | 1:04 | "A replacement must pass every old test, the counterexample too. It does. The three match again." | `R-LIKE-ASCII-FOLD` with `:DEPRECATED_BY`; edges move to it; the reports match again. |
-| 1:10 | "On 6,626 held-out queries by other people, it fixes 1,976 of the 2,198 plain translation gets wrong." | Spider's held-out split, first run: 1,976 fixed, 74 explained, 2 broken, of 2,198 that plain transpile gets wrong; below it, Chinook: 60 reports, 10 fixed, 0 broken. |
+| 1:10 | "On 6,626 held-out queries by other people, it fixes 1,976 of the 2,198 plain translation gets wrong." | Spider's held-out split, first run (from `report.train.first-run.json`): 1,976 fixed, 74 explained, 2 broken, of 2,198 that plain transpile gets wrong; below it, Chinook: 60 reports, 10 fixed, 0 broken. |
 
 ## 3. The playground, live
 
