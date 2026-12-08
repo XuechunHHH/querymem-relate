@@ -11,11 +11,13 @@
 <body>
 <header class="top">
   <div class="wrap topbar">
-    <a class="mark" href="#">querymem <span>on Relate</span></a>
+    <a class="mark" href="index.html">querymem <span>on Relate</span></a>
     <nav class="toplinks" aria-label="Sections">
-      <a href="#video">Video</a>
-      <a href="#story">Story</a>
-      <a href="play.html">Playground ↗</a>
+      <a href="#judges">For judges</a>
+      <a href="#relate">How it uses Relate</a>
+      <a href="#tested">Results</a>
+      <a href="play.html">Playground</a>
+      <a href="https://github.com/XuechunHHH/querymem-relate">GitHub ↗</a>
     </nav>
     <span class="ver">relate-wasm 1.5.0</span>
   </div>
@@ -26,7 +28,7 @@
     <h1 id="hero-h">Same query.<br>Different rows.</h1>
     <p class="sub">QueryMem is memory for coding agents that move report queries to DuckDB. Each rule links to the engine runs that prove it, stored in a Relate graph.</p>
     <p id="hero" class="claim"></p>
-    <p class="actions"><a class="btn primary" href="play.html">Try your own query ↗</a> <button id="play" class="btn" aria-pressed="false" disabled>▶ Play the story</button></p>
+    <p class="actions"><a class="btn primary" href="#video">Watch the 2-minute video</a> <a class="btn" href="play.html">Try it in your browser</a> <a class="btn" href="https://github.com/XuechunHHH/querymem-relate">Code on GitHub ↗</a></p>
 
     <div class="win hero-win" id="example">
       <div class="win-bar">
@@ -52,27 +54,83 @@
     </div>
   </section>
 
+  <section id="judges" class="section wrap" aria-labelledby="judges-h">
+    <p class="eyebrow">For judges</p>
+    <h2 id="judges-h">Where to look, by criterion.</h2>
+    <div class="scroll"><table class="criteria">
+      <thead><tr><th scope="col">Criterion</th><th scope="col">Look here</th><th scope="col">Time</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Relate and connected context</th><td><a href="#relate">How it uses Relate</a>, then <a href="play.html#break">Break a rule</a>: it writes to Relate in your browser and lists every Cypher statement.</td><td>3 min</td></tr>
+        <tr><th scope="row">Functionality</th><td><a href="play.html#try">Try your own query</a> on SQLite and DuckDB in this browser, or <a href="#run">run it locally</a>.</td><td>3 min</td></tr>
+        <tr><th scope="row">Usefulness</th><td><a href="#tested">Results on 7,780 queries</a>, and <a href="#run">the MCP server</a> an agent uses to check its own SQL.</td><td>2 min</td></tr>
+        <tr><th scope="row">Documentation</th><td>The <a href="https://github.com/XuechunHHH/querymem-relate#readme">README</a>, the <a href="https://github.com/XuechunHHH/querymem-relate/blob/main/docs/guide.md">full guide</a>, and every eval report in <a href="https://github.com/XuechunHHH/querymem-relate/tree/main/workload">workload/</a>.</td><td>5 min</td></tr>
+        <tr><th scope="row">Creativity</th><td>Trust is a path in the graph, from a rule to the engine runs that prove it, so one counterexample leads to every report it touched. <a href="#explore">Explore it</a>.</td><td>2 min</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="relate" class="section wrap" aria-labelledby="relate-h">
+    <p class="eyebrow">How it uses Relate</p>
+    <h2 id="relate-h">One graph file holds the proof and the history.</h2>
+    <div class="two">
+      <div>
+        <p class="lede">The store is <code>data/querymem.rl</code>, a single-file Relate database committed to the repo. It answers three questions a rule list cannot:</p>
+        <ol class="plain">
+          <li><strong>What proves this rule?</strong> Its tests, and each test's runs on both engines.</li>
+          <li><strong>Which reports used it?</strong> Every conversion links to the rules it used.</li>
+          <li><strong>What did they return before?</strong> A re-check adds a conversion that revises the old one, so nothing is overwritten.</li>
+        </ol>
+        <p class="lede">It is a single file because the graph is the record of verification. It travels with the code, CI rebuilds it from scratch, and this page loads the same graph into Relate WASM.</p>
+      </div>
+      <div class="win code-win">
+        <div class="win-bar"><span class="win-title">graph model</span></div>
+<pre>(:Run)-[:OF]-&gt;(:Test)-[:CHECKS]-&gt;(:Rule|:Trap|:Gate)
+(:Workload)-[:HAS]-&gt;(:Query)&lt;-[:CONVERTS]-(:Conversion)
+(:Conversion)-[:USED]-&gt;(:Rule)
+(:Conversion)-[:REVISES]-&gt;(:Conversion)
+(:Rule)-[:DEPRECATED_BY]-&gt;(:Rule)</pre>
+        <div class="win-bar"><span class="win-title">which reports break if this rule is wrong? about 0.03 ms</span></div>
+<pre>MATCH (:Rule {id: $id})&lt;-[:USED]-(c:Conversion)
+      -[:CONVERTS]-&gt;(q:Query)
+RETURN q.name, c.verdict</pre>
+      </div>
+    </div>
+  </section>
+
   <section id="tested" class="section wrap" aria-labelledby="tested-h">
-    <p class="eyebrow">Tested</p>
+    <p class="eyebrow">Results</p>
     <h2 id="tested-h">7,780 queries, most written by other people.</h2>
-    <p class="lede">Chinook is the demo database. Spider is a public text-to-SQL benchmark of SQLite queries on 154 databases; its train split is held out, run once without changes. Sakila was held out for its first run, and this row is the run after learning from it. Every number comes from a report in the repo, built on Linux in CI.</p>
+    <p class="lede">Chinook is the demo database. Spider is a public text-to-SQL benchmark of SQLite queries on 154 databases. Its train split is held out, and its first run is the number we quote. Sakila was held out for its first run, and this row is the run after learning from it. Every number comes from a report in the repo, built on Linux in CI.</p>
     <div class="scroll"><table id="workloads"></table></div>
   </section>
 
-  <section class="section wrap cta" aria-labelledby="cta-h">
-    <p class="eyebrow">Try it</p>
-    <h2 id="cta-h">Run your own query on both engines.</h2>
-    <p class="lede">The playground runs SQLite, DuckDB, and QueryMem in your browser. Pick an example, change one value, press Run. Then ask the graph why.</p>
-    <p class="actions"><a class="btn primary" href="play.html">Open the playground ↗</a></p>
+  <section id="run" class="section wrap" aria-labelledby="run-h">
+    <p class="eyebrow">Run it yourself</p>
+    <h2 id="run-h">In a terminal, or from your coding agent.</h2>
+    <div class="two">
+      <div class="win code-win">
+        <div class="win-bar"><span class="win-title">terminal · Python 3.12 and uv</span></div>
+<pre>git clone https://github.com/XuechunHHH/querymem-relate
+cd querymem-relate &amp;&amp; uv sync
+uv run querymem demo      # about 5 s
+uv run querymem try like-search --value "s%"
+uv run querymem check "SELECT 7/2"</pre>
+      </div>
+      <div class="win code-win">
+        <div class="win-bar"><span class="win-title">coding agent · MCP over stdio</span></div>
+<pre>uv sync --extra mcp
+claude mcp add querymem -- \
+  uv run --extra mcp querymem mcp</pre>
+        <p class="win-foot">The agent checks its migrated SQL on both engines and reads the proof. With <code>--write</code> it can add counterexamples and propose rules. Only what the engines confirm becomes trusted.</p>
+      </div>
+    </div>
   </section>
 
-
-
-
   <section id="story" class="section wrap" aria-labelledby="story-h">
-    <p class="eyebrow">The story</p>
-    <h2 id="story-h">One rule, three graph states.</h2>
-    <p class="lede">A trusted rule meets a counterexample, gets quarantined, and a verified replacement takes its place. Every panel is a Cypher query on Relate, in your browser.</p>
+    <span id="explore"></span>
+    <p class="eyebrow">Explore the graph</p>
+    <h2 id="story-h">Every rule, trap, and gate, with its proof.</h2>
+    <p class="lede">This is the committed store, loaded into Relate WASM. Pick an item to see its tests and engine runs. The three states show the graph before and after the counterexample from the video.</p>
 
     <div class="win story-win" id="steps">
       <div class="win-bar">
@@ -97,6 +155,7 @@
 </main>
 
 <footer class="wrap">
+  <p><a href="https://github.com/XuechunHHH/querymem-relate">GitHub</a> · <a href="https://github.com/XuechunHHH/querymem-relate/blob/main/docs/guide.md">Guide</a> · <a href="play.html">Playground</a> · MIT license</p>
   Data: <code>data/querymem.rl</code>, exported by <code>querymem export-web</code>. Workloads: the public
   <a href="https://github.com/lerocha/chinook-database">Chinook</a> and <a href="https://github.com/jOOQ/sakila">Sakila</a> databases, and
   <a href="https://yale-lily.github.io/spider">Spider</a> (CC BY-SA 4.0). Engine: <code>@relate/relate-wasm@1.5.0</code>

@@ -203,7 +203,11 @@ Two pages, published from `docs/` to GitHub Pages on every push to main. Both ru
 - **[Overview](https://xuechunhhh.github.io/querymem-relate/)**:
   - one report run live three ways
   - the 1:58 video
-  - the graph story in three states: committed, after the counterexample and audit, and after the verified replacement
+  - **For judges**: each judging criterion, with where to look and how long it takes
+  - **How it uses Relate**: the graph model and the blast-radius query
+  - **Results**: every workload, with links to its report
+  - **Run it yourself**: terminal commands and the MCP setup
+  - **Explore the graph**: every rule, trap, and gate with its tests and runs, in three states: committed, after the counterexample and audit, and after the verified replacement
 - **[Playground](https://xuechunhhh.github.io/querymem-relate/play.html)**:
   - **Try your own query**: run it on SQLite and DuckDB.
   - **Break a rule**: audit a rule in the Relate graph and see every Cypher write.
