@@ -50,6 +50,7 @@ PRESENTATION = {
     "t7": ("On 6,626 held-out queries by other people, it fixes 1,976 of the 2,198 plain translation gets wrong.", 1.15),
     "c1": ("Try it in your browser. Nothing to install.", 1.05),
     "c2": ("QueryMem on Relate. Memory your agent can check.", 0.95, "Query Mem on Relate. Memory your agent can check."),
+    "p5": ("It isn't a mock-up. It runs the same graph functions as the command line, on Relate in your browser, and a test checks both give the same result.", 1.05),
 }
 
 # Each entry is (caption, speed) or (caption, speed, spoken): spoken is what the voice reads when the
@@ -61,7 +62,6 @@ PLAYGROUND = {
            "Your test runs on SQLite and DuckDB, right in the browser. They disagree, so Query Mem quarantines the rule."),
     "p3": ("Then one traversal in Relate finds every report that used it. Three of four now return wrong rows.", 1.05),
     "p4": ("Every change Relate stored is listed, as Cypher.", 1.05),
-    "p5": ("It isn't a mock-up. It runs the same graph functions as the command line, on Relate in your browser, and a test checks both give the same result.", 1.05),
 }
 
 SCRIPTS = {"narrated": {k: (v, 1.05) for k, v in LINES.items()}, "presentation": PRESENTATION, "playground": PLAYGROUND}

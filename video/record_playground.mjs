@@ -38,11 +38,7 @@ await page.goto(URL_);
 await page.waitForFunction(() => !document.querySelector("#break-run").disabled, null, { timeout: 180000 });
 await page.addStyleTag({ content: `
   #qm-cap { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); max-width: 1100px; z-index: 9999;
-    font: 500 22px/1.35 system-ui, -apple-system, sans-serif; color: #fff; background: rgba(0,0,0,.82); padding: 10px 18px; border-radius: 6px; text-align: center; }
-  #qm-callout { position: fixed; inset: 0; display: grid; place-items: center; z-index: 9998; background: rgba(10,17,20,.55); }
-  #qm-callout div { max-width: 820px; background: #fff; color: #0a1114; padding: 28px 34px; border-radius: 10px; border-left: 6px solid #0a6190;
-    font: 600 30px/1.3 system-ui, -apple-system, sans-serif; box-shadow: 0 12px 40px rgba(0,0,0,.25); }
-  #qm-callout small { display: block; margin-top: 12px; font-weight: 400; font-size: 20px; color: #59656a; }` });
+    font: 500 22px/1.35 system-ui, -apple-system, sans-serif; color: #fff; background: rgba(0,0,0,.82); padding: 10px 18px; border-radius: 6px; text-align: center; }` });
 await page.evaluate(() => { const c = document.createElement("div"); c.id = "qm-cap"; c.hidden = true; document.body.append(c); });
 await page.locator("#break").scrollIntoViewIfNeeded();
 await page.evaluate(() => window.scrollBy(0, document.querySelector("#break").getBoundingClientRect().top - 70));
@@ -83,13 +79,6 @@ await line("p3", async () => {
 await line("p4", async () => {
   await page.click("#break-out .writes summary");
   await scrollTo("#break-out .writes", 90);
-});
-await line("p5", async () => {
-  await page.evaluate(() => {
-    const d = document.createElement("div"); d.id = "qm-callout";
-    d.innerHTML = "<div>It isn't a mock-up.<small>Same graph functions as the CLI's counterexample and audit commands, on Relate WASM in this page. A test checks both paths give the same result.</small></div>";
-    document.body.append(d);
-  });
 });
 const end = now();
 await ctx.close();

@@ -43,17 +43,21 @@ def main() -> None:
     main_cues = srt_cues(HERE / "presentation-main.srt")
     end_cues = srt_cues(HERE / "presentation-end.srt")
     rec = json.loads((HERE / "media" / "playground" / "cues.json").read_text())
+    # A recording made before a line moved out of the playground script ends where that line began.
+    dropped = [c for c in rec["cues"] if c["key"] not in SCRIPTS["playground"]]
+    rec["cues"] = [c for c in rec["cues"] if c["key"] in SCRIPTS["playground"]]
     pres, play = list(SCRIPTS["presentation"]), list(SCRIPTS["playground"])
     main_keys = pres[: len(main_cues)]
-    assert main_keys[-1] == "t7" and len(end_cues) == 1, (main_keys, end_cues)
+    end_keys = ["p5", "c2"]  # EndCard's lines, in order
+    assert main_keys[-1] == "t7" and len(end_cues) == len(end_keys), (main_keys, end_cues)
 
     main_mp4, end_mp4, raw = V / "PresentationMain.mp4", V / "EndCard.mp4", HERE / "media" / "playground" / "raw.webm"
-    clip_len = rec["end"] - rec["trim"]
+    clip_len = dropped[0]["start"] if dropped else rec["end"] - rec["trim"]
     a_len, b_len = duration(main_mp4), clip_len
     # Every clip of narration: (wav, start in the final video).
     voice = [(HERE / "audio" / "presentation" / f"{k}.wav", c[0]) for k, c in zip(main_keys, main_cues)]
     voice += [(HERE / "audio" / "playground" / f"{c['key']}.wav", a_len + c["start"]) for c in rec["cues"]]
-    voice += [(HERE / "audio" / "presentation" / "c2.wav", a_len + b_len + end_cues[0][0])]
+    voice += [(HERE / "audio" / "presentation" / f"{k}.wav", a_len + b_len + c[0]) for k, c in zip(end_keys, end_cues)]
 
     args = ["ffmpeg", "-v", "error", "-y", "-i", str(main_mp4), "-ss", f"{rec['trim']:.3f}", "-t", f"{clip_len:.3f}", "-i", str(raw), "-i", str(end_mp4)]
     for wav, _ in voice:

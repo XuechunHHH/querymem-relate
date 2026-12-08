@@ -339,7 +339,22 @@ class EndCard(Voiced):
     SRT = "presentation-end"
 
     def construct(self):
+        with self.line("p5"):
+            title = big("It isn't a mock-up.", 54).to_edge(UP, buff=0.7)
+            self.play(FadeIn(title, shift=UP * 0.2), run_time=0.6)
+            web = card("playground", "in your browser", "play.html", BLUE_C, 3.2).move_to(LEFT * 4.6 + UP * 0.95)
+            cli = card("command line", "querymem audit", "uv run querymem", BLUE_C, 3.2).move_to(LEFT * 4.6 + DOWN * 0.65)
+            same = card("same graph functions", "counterexample · audit", "querymem_relate.graph", TEAL, 3.6).move_to(UP * 0.15)
+            rel_c = card("Relate", "WASM · one file", "@relate/relate-wasm · relate-db", KIND["Query"], 3.2).move_to(RIGHT * 4.6 + UP * 0.15)
+            a1, a2 = arrow(web[0].get_right(), same[0].get_left()), arrow(cli[0].get_right(), same[0].get_left())
+            a3 = arrow(same[0].get_right(), rel_c[0].get_left())
+            self.play(LaggedStart(FadeIn(web, shift=RIGHT * 0.3), FadeIn(cli, shift=RIGHT * 0.3), lag_ratio=0.3), run_time=1.0)
+            self.play(Create(a1), Create(a2), FadeIn(same, scale=0.9), run_time=1.0)
+            self.play(Create(a3), FadeIn(rel_c, shift=LEFT * 0.3), run_time=0.9)
+            check = label("✓  a test checks both give the same result", 26, SAME).next_to(VGroup(cli, same, rel_c), DOWN, buff=0.4)
+            self.play(FadeIn(check, shift=UP * 0.15), run_time=0.6)
         with self.line("c2"):
+            self.play(*[FadeOut(m) for m in (title, web, cli, same, rel_c, a1, a2, a3, check)], run_time=0.4)
             end = VGroup(big("QueryMem on Relate", 64), label("Memory your agent can check.", 32, GREY_B),
                          label("xuechunhhh.github.io/querymem-relate", 24, TEAL, mono=True)).arrange(DOWN, buff=0.35).shift(UP * 0.4)
             self.play(FadeIn(end, shift=UP * 0.2), run_time=0.6)

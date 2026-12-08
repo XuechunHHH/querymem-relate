@@ -38,12 +38,12 @@ Every card says what it is in plain words ("rule", "proof", "report"); its Relat
 | 1:26 | "Your test runs on SQLite and DuckDB, right in the browser. They disagree, so QueryMem quarantines the rule." | The verdict: broken, SQLite vs DuckDB. |
 | 1:34 | "Then one traversal in Relate finds every report that used it. Three of four now return wrong rows." | The traversal with its time, then the blast radius: 3 of 4 MISMATCH. |
 | 1:41 | "Every change Relate stored is listed, as Cypher." | The 11 Cypher statements Relate stored. |
-| 1:44 | "It isn't a mock-up. It runs the same graph functions as the command line, on Relate in your browser, and a test checks both give the same result." | Callout: It isn't a mock-up. |
 
 ## End
 
 | Time | Voice | Screen |
 |---|---|---|
+| 1:44 | "It isn't a mock-up. It runs the same graph functions as the command line, on Relate in your browser, and a test checks both give the same result." | Drawn like the graph section: playground and command line cards point to "same graph functions", which points to Relate; "✓ a test checks both give the same result". |
 | 1:53 | "QueryMem on Relate. Memory your agent can check." | End card with the site address. |
 
 ## Production
