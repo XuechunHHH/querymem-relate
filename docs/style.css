@@ -310,3 +310,23 @@ footer a { color: var(--ink); }
 .writes li { margin: 4px 0; }
 .writes code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .writes .pv { color: var(--brand); }
+
+/* Overview: two columns of text and code; plain numbered lists; the judges' table */
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; align-items: start; }
+@media (max-width: 900px) { .two { grid-template-columns: 1fr; } }
+.code-win pre { margin: 0; padding: 14px 16px; font: 13px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-win .win-foot { padding: 0 16px 14px; }
+ol.plain { margin: 0 0 20px; padding-left: 20px; line-height: 1.6; max-width: 60em; }
+ol.plain li { margin-bottom: 6px; }
+table.criteria th[scope="row"] { white-space: nowrap; }
+table.criteria td:last-child { white-space: nowrap; color: var(--ink-muted); }
+footer p { margin: 0 0 8px; }
+h2 + .two, h2 + .scroll { margin-top: 24px; }
+.win-foot code { white-space: nowrap; }
+.toplinks a { white-space: nowrap; }
+@media (max-width: 760px) {
+  .topbar { gap: 14px; }
+  .mark span { display: none; }
+  .toplinks { overflow-x: auto; scrollbar-width: none; gap: 14px; min-width: 0; }
+  .toplinks::-webkit-scrollbar { display: none; }
+}
