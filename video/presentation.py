@@ -79,6 +79,30 @@ def rel(a, b, name: str, above: bool = True) -> VGroup:
     return VGroup(ln, lbl)
 
 
+def body(s: str, small: bool = False) -> Text:
+    return Text(s, font="Menlo", font_size=15 if small else 22, color=WHITE)
+
+
+def card(head: str, text: str, relate: str, color, width: float, small_body: bool = False) -> VGroup:
+    """A plain-words card: what it is (head), what it holds (text), and its Relate label, small.
+    [rect, head, text, relate]."""
+    rect = RoundedRectangle(corner_radius=0.12, width=width, height=1.05, color=color, stroke_width=2.5, fill_color=BLACK, fill_opacity=1)
+    head_t = Text(head, font=SANS, font_size=17, color=color).move_to(rect.get_top() + DOWN * 0.2)
+    text_t = body(text, small_body).move_to(rect.get_center() + DOWN * 0.02)
+    if text_t.width > width - 0.25:
+        text_t.scale_to_fit_width(width - 0.25)
+    rel_t = Text(relate, font="Menlo", font_size=11, color=GREY_D).move_to(rect.get_bottom() + UP * 0.16)
+    if rel_t.width > width - 0.2:
+        rel_t.scale_to_fit_width(width - 0.2)
+    for m in (head_t, text_t, rel_t):
+        m.set_z_index(1)
+    return VGroup(rect, head_t, text_t, rel_t)
+
+
+def arrow(a, b, color=GREY_B) -> Line:
+    return Line(a, b, color=color, stroke_width=2, buff=0.08).add_tip(tip_length=0.15, tip_width=0.15)
+
+
 def relate_facts() -> dict:
     """Facts about the real store for the narration: its size, node count, and how fast Relate answers
     the blast-radius traversal after the counterexample (median of 50 runs)."""
@@ -143,16 +167,16 @@ class Presentation(Voiced):
                 self.play(FadeIn(w, scale=1.4), run_time=0.35)
                 self.wait(0.1)
         with line("h2"):
-            card = RoundedRectangle(corner_radius=0.2, width=6, height=3.2, color=GREY_B, stroke_width=2.5)
-            title = label("Revenue by country", 30).next_to(card.get_top(), DOWN, buff=0.35)
+            sheet = RoundedRectangle(corner_radius=0.2, width=6, height=3.2, color=GREY_B, stroke_width=2.5)
+            title = label("Revenue by country", 30).next_to(sheet.get_top(), DOWN, buff=0.35)
             bars = VGroup(*[RoundedRectangle(corner_radius=0.05, width=0.6, height=h, color=TEAL, fill_opacity=0.8, stroke_width=0)
-                            for h in (1.6, 1.2, 0.9, 0.7, 0.5)]).arrange(RIGHT, buff=0.3, aligned_edge=DOWN).move_to(card.get_bottom() + UP * 1.2)
-            report = VGroup(card, title, bars)
+                            for h in (1.6, 1.2, 0.9, 0.7, 0.5)]).arrange(RIGHT, buff=0.3, aligned_edge=DOWN).move_to(sheet.get_bottom() + UP * 1.2)
+            report = VGroup(sheet, title, bars)
             self.play(FadeOut(head), FadeOut(words), FadeIn(report, shift=UP * 0.3), run_time=0.6)
-            sql = label("SELECT BillingCountry, SUM(Total)\nFROM Invoice\nGROUP BY BillingCountry", 24, mono=True).move_to(card)
+            sql = label("SELECT BillingCountry, SUM(Total)\nFROM Invoice\nGROUP BY BillingCountry", 24, mono=True).move_to(sheet)
             self.wait(0.6)
             self.play(report.animate.stretch(0.02, 0), run_time=0.3)
-            flipped = RoundedRectangle(corner_radius=0.2, width=sql.width + 1, height=3.2, color=GREY_B, stroke_width=2.5).move_to(card)
+            flipped = RoundedRectangle(corner_radius=0.2, width=sql.width + 1, height=3.2, color=GREY_B, stroke_width=2.5).move_to(sheet)
             self.play(Transform(report, VGroup(flipped, sql)), run_time=0.4)
         with line("h3"):
             src = box("SQLite", BLUE_C, width=3, size=30).shift(LEFT * 4.5)
@@ -187,16 +211,18 @@ class Presentation(Voiced):
             qmark = big("?", 160, TEAL)
             self.play(FadeIn(qmark, scale=0.6), run_time=0.5)
 
-        # ---- Part 2: one real report, followed through the Relate graph --------------------------
+        # ---- Part 2: one rule, its proof, and the reports that used it --------------------------
+        # Plain words on every card; the Relate label sits small underneath for readers who want it.
         g = relate_facts()
         r = demo.run()
         rule, repl = demo.RULE, demo.REPLACEMENT
-        affected = r["broken"]["affected"]
-        main_q = "customers_last_name_g"
-        others = [a["query"] for a in affected if a["query"] != main_q]
-        broken = {a["query"] for a in affected if a["after"] != "PASS"}
+        affected = [a["query"] for a in r["broken"]["affected"]]
+        broken = {a["query"] for a in r["broken"]["affected"] if a["after"] != "PASS"}
         n_tests = r["audit"]["tests"] - 1
-        assert g["ms"] < 1.0 and f"{len(affected)} reports" in text("presentation", "r6").lower().replace("four", "4"), g
+        words = {3: "three", 4: "four"}
+        assert g["ms"] < 1.0 and f"all {words[len(affected)]}" in text("presentation", "r6"), g
+        assert f"{words[len(affected)].capitalize()} reports" in text("presentation", "r4")
+        assert words[len(broken)].capitalize() in text("presentation", "r7")
 
         with line("r1"):
             file = VGroup(RoundedRectangle(corner_radius=0.15, width=4.0, height=3.6, color=TEAL, stroke_width=3),
@@ -208,92 +234,59 @@ class Presentation(Voiced):
             self.play(LaggedStart(*[FadeIn(f, shift=UP * 0.1) for f in facts], lag_ratio=0.3), run_time=1.6)
         tag = label("inside querymem.rl", 18, TEAL, mono=True).to_corner(UP + LEFT, buff=0.35)
 
-        Y = 1.15
-        XR, XT, XU, XC, XQ = -6.45, -4.85, -1.85, 1.45, 4.95  # Run, Test, Rule, Conversion, Query columns
-        query = gnode("Query", main_q, "LIKE 'g%'", KIND["Query"], 3.3).move_to(RIGHT * XQ + UP * Y)
-        conv = gnode("Conversion", "conversion", "verdict: PASS", KIND["Conversion"], 2.2).move_to(RIGHT * XC + UP * Y)
-        rule_n = gnode("Rule", rule, "status: trusted", KIND["Rule"], 2.5).move_to(RIGHT * XU + UP * Y)
+        XP, XU, XQ = -4.7, 0.0, 4.7  # proof, rule, reports
+        rule_c = card("rule", "LIKE  →  ILIKE", f":Rule {rule}", TEAL, 3.2).move_to(RIGHT * XU + UP * 0.4)
         with line("r2"):
             self.play(Transform(VGroup(file, facts), tag), run_time=0.8)
-            self.play(FadeIn(query, shift=LEFT * 0.3), run_time=0.8)
-        converts = rel(conv[0].get_right(), query[0].get_left(), ":CONVERTS")
-        used = rel(conv[0].get_left(), rule_n[0].get_right(), ":USED")
+            self.play(FadeIn(rule_c, scale=0.9), run_time=0.8)
+        ys = [1.9 - i * 1.25 for i in range(n_tests + 1)]
+        proofs = [card("proof", "✓ SQLite   ✓ DuckDB", f":Test #{i + 1}, 2 :Run", BLUE_C, 3.1, small_body=True).move_to(RIGHT * XP + UP * ys[i]) for i in range(n_tests)]
+        p_arrows = [arrow(p_[0].get_right(), rule_c[0].get_left()) for p_ in proofs]
+        proof_head = label("tested on both databases", 18, BLUE_C).next_to(VGroup(*proofs), UP, buff=0.25)
         with line("r3"):
-            self.play(FadeIn(conv, shift=LEFT * 0.3), Create(converts[0]), FadeIn(converts[1]), run_time=0.9)
-            self.wait(0.8)
-            self.play(FadeIn(rule_n, shift=LEFT * 0.3), Create(used[0]), FadeIn(used[1]), run_time=0.9)
-            fix = label("LIKE  →  ILIKE", 20, TEAL, mono=True).next_to(rule_n, DOWN, buff=0.15)
-            self.play(Write(fix), run_time=0.6)
-        tests = [gnode("Test", f"test #{i}", None, KIND["Test"], 1.8).move_to(RIGHT * XT + UP * (Y + 0.75 - i * 1.5)) for i in range(n_tests)]
-        runs = [gnode("Run", "", None, KIND["Run"], 0.9, ok=True).move_to(RIGHT * XR + t_.get_center()[1] * UP) for t_ in tests]
-        checks = [rel(t_[0].get_right(), rule_n[0].get_left(), ":CHECKS") for t_ in tests]
-        ofs = [rel(rn[0].get_right(), t_[0].get_left(), ":OF", above=False) for rn, t_ in zip(runs, tests)]
+            self.play(LaggedStart(*[FadeIn(p_, shift=RIGHT * 0.3) for p_ in proofs], lag_ratio=0.4), FadeIn(proof_head), run_time=1.4)
+            self.play(*[Create(a) for a in p_arrows], run_time=0.7)
+            self.play(Indicate(rule_c[0], color=SAME, scale_factor=1.05), run_time=0.6)
+        qys = [1.9 - i * 1.25 for i in range(len(affected))]
+        reports = [card("report", q, ":Query", KIND["Query"], 3.4, small_body=True).move_to(RIGHT * XQ + UP * qys[i]) for i, q in enumerate(affected)]
+        q_arrows = [arrow(q_[0].get_left(), rule_c[0].get_right()) for q_ in reports]
+        used_lbl = label("each records the rule it used  (:USED)", 18, KIND["Query"]).next_to(VGroup(*reports), UP, buff=0.25)
         with line("r4"):
-            self.play(LaggedStart(*[FadeIn(x) for x in tests], lag_ratio=0.3), LaggedStart(*[Create(c[0]) for c in checks], lag_ratio=0.3),
-                      LaggedStart(*[FadeIn(c[1]) for c in checks], lag_ratio=0.3), run_time=1.4)
-            self.play(LaggedStart(*[FadeIn(x) for x in runs], lag_ratio=0.3), LaggedStart(*[Create(o[0]) for o in ofs], lag_ratio=0.3),
-                      LaggedStart(*[FadeIn(o[1]) for o in ofs], lag_ratio=0.3), run_time=1.4)
-            sides = label("SQLite vs DuckDB", 14, GREY_B).next_to(VGroup(*runs), UP, buff=0.15).align_to(runs[0], LEFT)
-            self.play(FadeIn(sides), run_time=0.4)
-        ce = gnode("Test", "'É' LIKE 'é'", None, KIND["Test"], 1.8).move_to(RIGHT * XT + UP * (Y + 0.75 - n_tests * 1.5))
-        ce_run = gnode("Run", "", None, KIND["Run"], 0.9, ok=False).move_to(RIGHT * XR + ce.get_center()[1] * UP)
-        ce_check = rel(ce[0].get_right(), rule_n[0].get_left(), ":CHECKS")
-        ce_of = rel(ce_run[0].get_right(), ce[0].get_left(), ":OF", above=False)
+            self.play(LaggedStart(*[FadeIn(q_, shift=LEFT * 0.3) for q_ in reports], lag_ratio=0.3), run_time=1.4)
+            self.play(LaggedStart(*[Create(a) for a in q_arrows], lag_ratio=0.2), FadeIn(used_lbl), run_time=1.0)
+        bad = card("new proof", "'É' LIKE 'é'", "SQLite false · DuckDB true", DIFF, 3.1, small_body=True).move_to(RIGHT * XP + UP * ys[n_tests])
+        bad_arrow = arrow(bad[0].get_right(), rule_c[0].get_left(), DIFF)
         with line("r5"):
-            self.play(FadeIn(ce, shift=RIGHT * 0.3), Create(ce_check[0]), FadeIn(ce_check[1]), run_time=0.8)
-            self.play(FadeIn(ce_run), Create(ce_of[0]), FadeIn(ce_of[1]), run_time=0.7)
-            self.play(Indicate(rule_n, color=DIFF, scale_factor=1.1), run_time=0.6)
-            self.play(rule_n[0].animate.set_stroke(color=DIFF), Transform(rule_n[3], prop_text("status: quarantined", DIFF).set_z_index(1).move_to(rule_n[3])), run_time=0.6)
+            self.play(FadeIn(bad, shift=RIGHT * 0.3), Create(bad_arrow), run_time=0.9)
+            self.play(Indicate(rule_c, color=DIFF, scale_factor=1.08), run_time=0.6)
+            out = label("out of use", 20, DIFF).next_to(rule_c, DOWN, buff=0.15)
+            self.play(rule_c[0].animate.set_stroke(color=DIFF), FadeIn(out), run_time=0.6)
 
-        cypher = VGroup(label("MATCH (:Rule {id: 'R-LIKE-ILIKE'})<-[:USED]-(c:Conversion)", 18, WHITE, mono=True),
-                        label("      -[:CONVERTS]->(q:Query) RETURN q.name, c.verdict", 18, WHITE, mono=True)).arrange(DOWN, aligned_edge=LEFT, buff=0.08)
-        cypher.to_edge(UP, buff=0.3).shift(RIGHT * 1.2)
-        rows = []
-        for i, q in enumerate(others):
-            yy = Y - 1.05 - i * 0.85
-            c_ = gnode("Conversion", "conversion", None, KIND["Conversion"], 2.2).move_to(RIGHT * XC + UP * yy)
-            q_ = gnode("Query", q, None, KIND["Query"], 3.3).move_to(RIGHT * XQ + UP * yy)
-            rows.append((q, c_, q_, Line(c_[0].get_right(), q_[0].get_left(), color=GREY_D, stroke_width=1.5),
-                         Line(c_[0].get_left(), rule_n[0].get_right(), color=GREY_D, stroke_width=1.5)))
-        timing = label(f"{len(affected)} rows · {g['ms']:.2f} ms on Relate", 18, TEAL, mono=True).next_to(cypher, DOWN, buff=0.12, aligned_edge=LEFT)
+        cypher = label("MATCH (:Rule {id: 'R-LIKE-ILIKE'})<-[:USED]-(c:Conversion)-[:CONVERTS]->(q:Query)", 13, GREY_B, mono=True).to_edge(UP, buff=0.32).to_edge(RIGHT, buff=0.4)
+        timing = label(f"one graph query · {len(affected)} reports · {g['ms']:.2f} ms on Relate", 18, TEAL).next_to(cypher, DOWN, buff=0.12)
         with line("r6"):
-            self.play(FadeOut(fix), Write(cypher), run_time=1.6)
-            self.play(*[FadeIn(VGroup(c_, q_)) for _, c_, q_, _, _ in rows], *[Create(a) for *_, a, b in rows], *[Create(b) for *_, a, b in rows], run_time=1)
-            paths = [used[0], *[b for *_, b in rows], converts[0], *[a for *_, a, _ in rows]]
-            self.play(LaggedStart(*[ShowPassingFlash(x.copy().set_color(YELLOW).set_stroke(width=6), time_width=0.6) for x in paths], lag_ratio=0.08), run_time=1.6)
-            self.play(FadeIn(timing, shift=UP * 0.1), run_time=0.4)
-        new_conv = gnode("Conversion", "conversion", "verdict: MISMATCH", KIND["Conversion"], 2.2).move_to(conv)
-        new_conv[0].set_stroke(color=DIFF)
-        back = UP * 0.32 + RIGHT * 0.32
-        revises = label(":REVISES", 13, GREY_B, mono=True).next_to(conv, UP, buff=0.02).shift(back + RIGHT * 0.4)
+            self.play(FadeIn(cypher), run_time=0.6)
+            self.play(LaggedStart(*[ShowPassingFlash(a.copy().set_color(YELLOW).set_stroke(width=7), time_width=0.7) for a in reversed(q_arrows)], lag_ratio=0.15), run_time=1.4)
+            self.play(*[q_[0].animate.set_stroke(color=YELLOW) for q_ in reports], FadeIn(timing, shift=UP * 0.1), run_time=0.6)
         with line("r7"):
-            self.play(FadeOut(cypher), FadeOut(timing), run_time=0.4)
-            for m in conv[1:]:
-                m.set_z_index(-1)  # behind the new card in front
-            conv[0].set_z_index(-2)
-            self.play(conv.animate.shift(back).set_opacity(0.35), run_time=0.5)
-            self.play(FadeIn(new_conv, scale=0.9), FadeIn(revises), run_time=0.7)
-            self.play(LaggedStart(*[c_[0].animate.set_stroke(color=DIFF) for q, c_, *_ in rows if q in broken], lag_ratio=0.3),
-                      query[0].animate.set_stroke(color=DIFF), *[q_[0].animate.set_stroke(color=DIFF) for q, c_, q_, *_ in rows if q in broken], run_time=1.4)
-        new_rule = gnode("Rule", repl, "status: trusted", KIND["Rule"], 2.9).move_to(RIGHT * XU + DOWN * 1.55)
-        dep = DashedLine(rule_n[0].get_bottom() + DOWN * 0.45, new_rule[0].get_top(), color=GREY_B, dash_length=0.1)
-        dep_lbl = label(":DEPRECATED_BY", 14, GREY_B, mono=True).next_to(dep, RIGHT, buff=0.1)
+            self.play(FadeOut(cypher), FadeOut(timing), run_time=0.3)
+            heads = {q: Text("✗ wrong rows" if q in broken else "✓ same rows", font=SANS, font_size=17, color=DIFF if q in broken else SAME).set_z_index(1).move_to(q_[1])
+                     for q, q_ in zip(affected, reports)}
+            self.play(LaggedStart(*[q_[0].animate.set_stroke(color=DIFF if q in broken else SAME) for q, q_ in zip(affected, reports)], lag_ratio=0.25),
+                      *[Transform(q_[1], heads[q]) for q, q_ in zip(affected, reports)], run_time=1.4)
+            hist = label("old answers kept  (:REVISES)", 18, KIND["Query"]).next_to(VGroup(*reports), UP, buff=0.25)
+            self.play(Transform(used_lbl, hist), run_time=0.5)
+        new_rule = card("replacement rule", "fold A-Z, then LIKE", f":Rule {repl}", TEAL, 3.2).move_to(RIGHT * XU + DOWN * 1.5)
         with line("r8"):
-            self.play(FadeIn(new_rule, shift=UP * 0.3), Create(dep), FadeIn(dep_lbl), run_time=0.9)
-            new_checks = [Line(x[0].get_right(), new_rule[0].get_left(), color=GREY_D, stroke_width=1.5) for x in [*tests, ce]]
-            self.play(*[Transform(c[0], n) for c, n in zip([*checks, ce_check], new_checks)], *[FadeOut(c[1]) for c in [*checks, ce_check]], run_time=1)
-            self.play(Transform(ce_run, gnode("Run", "", None, KIND["Run"], 0.9, ok=True).move_to(ce_run)), run_time=0.5)
-            self.play(rule_n[0].animate.set_stroke(opacity=0.35), *[m.animate.set_opacity(0.35) for m in rule_n[1:]], run_time=0.4)
-            new_used = [Line(x[0].get_left(), new_rule[0].get_right(), color=GREY_D, stroke_width=1.5) for x in [new_conv, *[c_ for _, c_, *_ in rows]]]
-            self.play(*[Transform(u, n) for u, n in zip([used[0], *[b for *_, b in rows]], new_used)], FadeOut(used[1]), run_time=0.8)
-            pass_conv = gnode("Conversion", "conversion", "verdict: PASS", KIND["Conversion"], 2.2).move_to(new_conv)
-            for m in new_conv[1:]:
-                m.set_z_index(-1)
-            new_conv[0].set_z_index(-2)
-            self.play(conv.animate.shift(back).set_opacity(0.15), new_conv.animate.shift(back).set_opacity(0.35), revises.animate.shift(back), run_time=0.5)
-            self.play(FadeIn(pass_conv, scale=0.9), query[0].animate.set_stroke(color=KIND["Query"]),
-                      *[c_[0].animate.set_stroke(color=KIND["Conversion"]) for q, c_, *_ in rows], *[q_[0].animate.set_stroke(color=KIND["Query"]) for q, c_, q_, *_ in rows],
-                      run_time=1)
+            self.play(FadeIn(new_rule, shift=UP * 0.3), run_time=0.8)
+            self.play(*[Transform(a, arrow(p_[0].get_right(), new_rule[0].get_left())) for a, p_ in zip([*p_arrows, bad_arrow], [*proofs, bad])], run_time=0.9)
+            self.play(Transform(bad[2], body("✓ SQLite   ✓ DuckDB", True).set_z_index(1).move_to(bad[2])), bad[0].animate.set_stroke(color=BLUE_C),
+                      bad[1].animate.set_color(BLUE_C), Transform(bad[3], Text(f":Test #{n_tests + 1}, 2 :Run", font="Menlo", font_size=11, color=GREY_D).set_z_index(1).move_to(bad[3])),
+                      run_time=0.6)
+            self.play(rule_c.animate.set_opacity(0.3), out.animate.set_opacity(0.3),
+                      *[Transform(a, arrow(q_[0].get_left(), new_rule[0].get_right())) for a, q_ in zip(q_arrows, reports)], run_time=0.9)
+            self.play(*[q_[0].animate.set_stroke(color=SAME) for q_ in reports],
+                      *[Transform(q_[1], Text("✓ same rows", font=SANS, font_size=17, color=SAME).set_z_index(1).move_to(q_[1])) for q_ in reports], run_time=0.8)
         with line("t7"):
             self.play(*[FadeOut(m) for m in list(self.mobjects) if m not in self.subtitle_mobs()], run_time=0.4)
             trackers, cols = [], []
