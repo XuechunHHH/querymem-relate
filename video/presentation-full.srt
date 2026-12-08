@@ -79,5 +79,5 @@ Every change Relate stored is listed, as Cypher.
 It isn't a mock-up. It runs the same graph functions as the command line, on Relate in your browser, and a test checks both give the same result.
 
 21
-00:01:53,344 --> 00:01:56,900
+00:01:53,332 --> 00:01:56,888
 QueryMem on Relate. Memory your agent can check.
