@@ -4,7 +4,7 @@ The [README](../README.md) is the short version. This page has every detail: res
 
 **Proof-carrying memory for coding agents that migrate SQL.** On 60 real reports, plain `sqlglot.transpile` silently returns wrong rows for 13 and fails on 2. QueryMem fixes 10, explains the other 5, and breaks none. Every fix links to the engine runs that prove it. When a rule turns out wrong, one Cypher traversal finds every report that relied on it.
 
-[![ci](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-117%20passing-brightgreen) ![relate](https://img.shields.io/badge/Relate-1.5%20single%20file-blue) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
+[![ci](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml/badge.svg)](https://github.com/XuechunHHH/querymem-relate/actions/workflows/ci.yml) ![tests](https://img.shields.io/badge/tests-120%20passing-brightgreen) ![relate](https://img.shields.io/badge/Relate-1.5%20single%20file-blue) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
 > **Live, nothing to install:** [overview and 1:59 video](https://xuechunhhh.github.io/querymem-relate/) · [playground: run your own query on SQLite and DuckDB in the browser](https://xuechunhhh.github.io/querymem-relate/play.html)
 
@@ -127,8 +127,9 @@ The dev split (20 databases) is where the gaps showed. The train split (134 othe
 | Spider (Linux) | Queries | Plain: rows differ | Plain: fails | Fixed | Explained | Unexplained | Broken |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | dev, before the changes below | 1,034 | 32 | 347 | 53 | 92 | 234 | 1 |
-| dev, after | 1,034 | 11 | 347 | 327 | 6 | 25 | 0 |
-| train, held out | 6,626 | 48 | 2,150 | 1,976 | 74 | 148 | 2 |
+| dev, after | 1,034 | 10 | 347 | 326 | 16 | 15 | 2 |
+| train, held out, first run | 6,626 | 48 | 2,150 | 1,976 | 74 | 148 | 2 |
+| train, after learning from that run | 6,626 | 48 | 2,150 | 1,976 | 139 | 83 | 0 |
 
 What the dev split taught it, each verified by `querymem seed` on both engines:
 
@@ -137,10 +138,18 @@ What the dev split taught it, each verified by `querymem seed` on both engines:
 - **`R-BARE-MINMAX`.** With exactly one `max()` or `min()`, SQLite takes the other bare columns from that row. The rule rewrites them to `arg_max()`/`arg_min()`.
 - **`R-TEXT-VS-NUMBER` and `R-AVG-TEXT`.** SQLite compares a TEXT column with a number as text, and averages numbers stored as text.
 - **`G-BARE-COLUMN`.** A bare column that no key and no single max/min determines comes from an arbitrary row in SQLite. No rewrite can match it, so it is a gate.
-- **Ties are not mismatches.** Under `ORDER BY ... LIMIT`, two engines may keep different tied rows, and SQL allows both. QueryMem now reruns the query on the source engine without LIMIT and with the sort keys, and accepts the target's rows only if they are a valid answer. 143 train queries counted as the same this way.
+- **Ties are not mismatches.** Under `ORDER BY ... LIMIT`, two engines may keep different tied rows, and SQL allows both. QueryMem now reruns the query on the source engine without LIMIT and with the sort keys, and accepts the target's rows only if they are a valid answer. 139 train queries counted as the same this way in the latest run.
 - **Floats one unit apart in the last digit are equal.** Rounding each to 15 digits had split them.
 
-What is left is mostly data. Spider columns mix numbers with `''` or `'null'`, so the DuckDB column is VARCHAR, and `avg()` or `> 150` on it fails. 6 train databases (371 queries) did not load: sqlglot rejects DDL that SQLite accepts. Both broken train queries use `DISTINCT ... ORDER BY` a column they do not select, so which rows come back depends on the engine, and which queries land here changes between runs. The tie check does not cover DISTINCT yet. The full reports, every query with its bucket and both SQL texts, are `workload/spider/report.dev.json` and `report.train.json`.
+What the train run taught it, after the held-out numbers were published (`report.train.first-run.json` keeps them):
+
+- **`G-MIXED-COLUMN`.** Spider columns declared as numbers often also hold text, such as `''`, so the DuckDB column is VARCHAR. QueryMem now reads the target schema the workload ships and flags number operations on such a column. It is a gate: cleaning the data is a decision for a person.
+- **`T-NESTED-LIMIT-TIES`.** `ORDER BY ... LIMIT` inside a subquery can keep different tied rows on each engine. Both are valid SQL answers.
+- **The tie check covers DISTINCT**, when each output row has one sort value. When a row has several, the order is undefined and there is no verdict.
+
+The two broken dev queries are one shape, a tied `LIMIT 1` inside a subquery, flagged by `T-NESTED-LIMIT-TIES`. QueryMem's SQL there is plain transpile's with qualified names, and which tied row DuckDB keeps changes between runs.
+
+What is left after learning, 83 train queries: 25 bare GROUP BY columns in shapes `G-BARE-COLUMN` does not match yet, about 35 TEXT columns compared with or cast to numbers where some value is not a number, and 19 that run and return different rows. 6 train databases (371 queries) did not load: sqlglot rejects DDL that SQLite accepts. The first run's 2 broken queries used `DISTINCT ... ORDER BY` a column they do not select. The DISTINCT tie check now verifies the `store_product` one. The `soccer_1` one orders players by a rating each has several of, so its order is undefined, and it lands as unexplained or as a lucky match depending on the run. The full reports, every query with its bucket and both SQL texts, are `workload/spider/report.dev.json`, `report.train.first-run.json`, and `report.train.json`.
 
 ## When a rule turns out wrong
 
@@ -278,7 +287,7 @@ Trust comes only from `Run` nodes, never from the author:
 | Criterion | Where to look |
 |---|---|
 | Relate and connected context (30) | [How it uses Relate](#how-it-uses-relate). The blast radius is one traversal, through `USED`, `CONVERTS`, `HAS`, and `REVISES*1..`. In the [playground](https://xuechunhhh.github.io/querymem-relate/play.html), "Break a rule" writes the test, runs, quarantine, and re-checks into Relate WASM, and shows each Cypher statement. You can also run `uv run querymem why R-LIKE-ILIKE`. |
-| Functionality (25) | The [playground](https://xuechunhhh.github.io/querymem-relate/play.html), `uv run querymem demo`, `uv run querymem try`, and `uv run pytest` (117 tests). CI runs the full Chinook and Sakila evals and the demo. |
+| Functionality (25) | The [playground](https://xuechunhhh.github.io/querymem-relate/play.html), `uv run querymem demo`, `uv run querymem try`, and `uv run pytest` (120 tests). CI runs the full Chinook and Sakila evals and the demo. |
 | Usefulness (20) | [Results on a real workload](#results-on-a-real-workload), including the [held-out Sakila run](#held-out-a-database-it-had-never-seen). The MCP tools let an agent check its own migrated SQL and teach the memory. |
 | Documentation (15) | The [README](../README.md), this guide, the [1:59 video](https://xuechunhhh.github.io/querymem-relate/), [check reference](reference.md), [Postgres pair](postgres.md), and `workload/*/prepare.py` |
 | Creativity (10) | Trust as a graph of engine runs, with counterexamples, quarantine, and verified replacement, instead of a static rule list |
@@ -295,7 +304,7 @@ Trust comes only from `Run` nodes, never from the author:
 - **Postgres to DuckDB** needs `uv sync --extra postgres`. pgserver ships PostgreSQL 16.2, so there is no Docker. Sandbox details are in [docs/postgres.md](postgres.md).
 - **Limits.**
   - Two pairs only, both into DuckDB.
-  - The knowledge is hand-written, then verified: 12 rules, 7 traps, and 7 gates. Spider shows where it stops: columns that mix numbers and text need a data decision, which no query rewrite can make.
+  - The knowledge is hand-written, then verified: 12 rules, 8 traps, and 8 gates. Spider shows where it stops: columns that mix numbers and text need a data decision, which no query rewrite can make.
   - A reseed drops proposed rules and counterexamples.
   - "Explained" is a correlation, checked by hand for the published numbers.
 

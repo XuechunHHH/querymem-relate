@@ -1,89 +1,85 @@
 WEBVTT
 
 1
-00:00:00.000 --> 00:00:03.657
-Every company runs on reports. Sales. Customers. Revenue.
+00:00:00.000 --> 00:00:02.034
+Every company runs on reports.
 
 2
-00:00:03.889 --> 00:00:07.729
+00:00:02.253 --> 00:00:05.986
 Behind every report is a database query, written in SQL.
 
 3
-00:00:07.952 --> 00:00:13.499
-Teams move those queries to faster databases, and AI agents now rewrite them in minutes.
+00:00:06.204 --> 00:00:10.826
+Teams move them to faster databases, and AI agents rewrite them in minutes.
 
 4
-00:00:13.730 --> 00:00:14.889
-Here's the catch.
+00:00:11.049 --> 00:00:15.356
+Here's the catch: the query still runs. No error. No warning. A different answer.
 
 5
-00:00:15.111 --> 00:00:19.500
-The query still runs. No error. No warning. And it gives a different answer.
-
-6
-00:00:19.730 --> 00:00:25.643
+00:00:15.587 --> 00:00:21.335
 On a real test database, plain translation got 13 of 60 reports wrong. Silently.
 
-7
-00:00:25.873 --> 00:00:28.270
+6
+00:00:21.567 --> 00:00:23.897
 So how do you trust an agent's rewrite?
 
-8
-00:00:28.508 --> 00:00:34.786
+7
+00:00:24.129 --> 00:00:30.232
 Meet QueryMem: memory for coding agents, kept in Relate. One small graph file. No server.
 
-9
-00:00:35.016 --> 00:00:39.283
+8
+00:00:30.456 --> 00:00:34.605
 One real report in it: customers whose last name starts with g.
 
-10
-00:00:39.508 --> 00:00:45.929
+9
+00:00:34.823 --> 00:00:41.066
 Converting it adds a Conversion node, linked to the report and to the rule it used: LIKE becomes ILIKE.
 
-11
-00:00:46.159 --> 00:00:51.299
+10
+00:00:41.290 --> 00:00:46.287
 The rule's proof is Test nodes, each with Run nodes on SQLite and DuckDB.
 
-12
-00:00:51.524 --> 00:00:56.054
+11
+00:00:46.506 --> 00:00:50.910
 A new test, a capital E with an accent, fails. The rule is quarantined.
 
-13
-00:00:56.286 --> 00:01:02.584
+12
+00:00:51.135 --> 00:00:57.258
 Who relied on it? One Cypher query along the USED edges: four reports, in under a millisecond.
 
-14
-00:01:02.810 --> 00:01:09.616
+13
+00:00:57.478 --> 00:01:04.095
 Each is checked again. A new Conversion revises the old one, so the history stays in the graph. Three now break.
 
-15
-00:01:09.841 --> 00:01:15.814
+14
+00:01:04.314 --> 00:01:10.121
 A replacement must pass every old test, the counterexample too. It does. The three match again.
 
-16
-00:01:16.048 --> 00:01:20.334
-Across 60 reports: 10 fixed, 5 explained, none broken.
+15
+00:01:10.348 --> 00:01:21.410
+On 6.626 held-out queries by other people, it fixes 1.976 of the 2.198 plain translation gets wrong.
 
-17
-00:01:20.571 --> 00:01:26.281
+16
+00:01:21.620 --> 00:01:27.171
 Try it yourself in the playground. Pick a rule, write a test it must pass, and press Audit the rule.
 
-18
-00:01:26.520 --> 00:01:34.261
+17
+00:01:27.404 --> 00:01:34.930
 Your test runs on SQLite and DuckDB, right in the browser. They disagree, so QueryMem quarantines the rule.
 
-19
-00:01:34.504 --> 00:01:41.026
+18
+00:01:35.166 --> 00:01:41.506
 Then one traversal in Relate finds every report that used it. Three of four now return wrong rows.
 
-20
-00:01:41.269 --> 00:01:44.377
+19
+00:01:41.743 --> 00:01:44.765
 Every change Relate stored is listed, as Cypher.
 
-21
-00:01:44.618 --> 00:01:53.578
+20
+00:01:44.999 --> 00:01:53.710
 It isn't a mock-up. It runs the same graph functions as the command line, on Relate in your browser, and a test checks both give the same result.
 
-22
-00:01:53.821 --> 00:01:57.478
+21
+00:01:53.946 --> 00:01:57.502
 QueryMem on Relate. Memory your agent can check.

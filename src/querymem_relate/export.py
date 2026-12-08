@@ -75,7 +75,8 @@ WORKLOADS = [  # (label, held out, report files under workload/)
     ("Chinook, both pairs", False, ["chinook/report.sqlite.json", "chinook/report.pg.json"]),
     ("Sakila, both pairs", True, ["sakila/report.sqlite.json", "sakila/report.pg.json"]),
     ("Spider dev, 20 databases", False, ["spider/report.dev.json"]),
-    ("Spider train, 134 databases", True, ["spider/report.train.json"]),
+    ("Spider train, 134 databases", True, ["spider/report.train.first-run.json"]),
+    ("Spider train, after learning from it", False, ["spider/report.train.json"]),
 ]
 
 
@@ -95,7 +96,7 @@ def workloads() -> list[dict]:
             return sum(v for k, v in t.items() if any(k.endswith(x) or k.startswith(x) for x in parts))
 
         out.append({
-            "label": label, "held_out": held_out, "reports": [f"workload/{f}" for f in files],
+            "label": label, "held_out": held_out, "first_run": any("first-run" in f for f in files), "reports": [f"workload/{f}" for f in files],
             "queries": sum(t.values()) - t.get("invalid_query", 0),
             "wrong": total("silent_drift"), "failed": total("loud_failure"),
             "fixed": total("_fixed_by_rule", "_fixed_by_types"), "explained": total("_explained"),

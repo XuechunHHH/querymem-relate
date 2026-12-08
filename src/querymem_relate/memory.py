@@ -111,7 +111,8 @@ def _recheck(conn, store: Path, pair: Pair, items: list[dict], rules: list[Rule]
         tsetup = workload.read_target_fixture(workload.resolve_path(path, store), pair.target)
         with engines.executors(pair.source, pair.target, setup, check_timeout=engines.CHECK_TIMEOUT_S * (len(group) + 1), target_setup=tsetup) as (src, tgt):
             for u in group:
-                conv = convert(u["sql"], pair, ddl, rules=rules, traps=known_traps(conn, pair))
+                conv = convert(u["sql"], pair, ddl, rules=rules, traps=known_traps(conn, pair),
+                               target_setup=workload.ddl_only(tsetup, pair.target) if tsetup is not None else None)
                 d = differential_check(src, tgt, u["sql"], conv.target_sql, order_keys=conv.order_keys, strict=pair.strict_types)
                 hits = [t for t in conv.traps + conv.gates if status.get(t) == "confirmed"]
                 new_id = f"{u['query_id']}@{at}#{uuid.uuid4().hex[:8]}"

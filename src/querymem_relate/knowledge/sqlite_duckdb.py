@@ -59,6 +59,27 @@ def _quote_number(n: exp.Expression) -> exp.Expression:
     return new
 
 
+def _mixed_column(n: exp.Expression) -> bool:
+    """A column SQLite declares as a number whose target column is text: the SQLite column holds
+    numbers and text (often ''), so the migration kept it as VARCHAR."""
+    t = n.meta.get("target_type") if isinstance(n, exp.Column) else None
+    if t is None or _affinity(n) not in ("INTEGER", "REAL", "NUMERIC") or not exp.DataType.build(t).is_type(*exp.DataType.TEXT_TYPES):
+        return False
+    # Only where it is used as a number; reading or matching it as text works the same on both.
+    child, p = n, n.parent
+    while isinstance(p, (exp.Paren, exp.Cast)):
+        child, p = p, p.parent
+    if isinstance(p, COMPARE):
+        other = p.right if child is p.left else p.left
+        return not (isinstance(other, exp.Literal) and other.is_string)
+    return isinstance(p, (exp.Avg, exp.Sum, exp.Max, exp.Min, exp.Add, exp.Sub, exp.Mul, exp.Div, exp.Between, exp.In, exp.Ordered))
+
+
+def _nested_limit(n: exp.Expression) -> bool:
+    """ORDER BY ... LIMIT inside a subquery or CTE, where the tie check cannot see the rows."""
+    return isinstance(n, exp.Select) and bool(n.args.get("order")) and bool(n.args.get("limit")) and n.parent is not None
+
+
 RULES = [
     Rule(
         "R-INT-DIV",
@@ -192,6 +213,14 @@ RULES = [
 
 TRAPS = [
     Trap(
+        "T-NESTED-LIMIT-TIES",
+        "ORDER BY ... LIMIT inside a subquery. When rows tie on the sort key, the engines can keep "
+        "different ones, and the outer query then returns different rows. Both are valid SQL answers.",
+        _nested_limit,
+        [Test("SELECT a FROM t WHERE a = (SELECT a FROM t GROUP BY a ORDER BY COUNT(*) DESC LIMIT 1)",
+              "CREATE TABLE t(a TEXT, b INT); INSERT INTO t VALUES ('x',1),('y',2),('x',3),('z',0),('y',-1);")],
+    ),
+    Trap(
         "T-ILIKE-UNICODE",
         "SQLite LIKE ignores case for ASCII only. DuckDB ILIKE also folds non-ASCII letters, so 'É' ILIKE 'é' differs.",
         lambda n: isinstance(n, exp.ILike),
@@ -212,6 +241,16 @@ TRAPS = [
 ]
 
 GATES = [
+    Gate(
+        "G-MIXED-COLUMN",
+        "SQLite lets a column declared as a number also hold text, such as ''. A DuckDB column has one "
+        "type, so the migration kept it as VARCHAR, and number operations on it fail or compare as text.",
+        "Decide what the text values mean (often '' is NULL), clean them, and give the DuckDB column a "
+        "number type. Or TRY_CAST the column in the query.",
+        _mixed_column,
+        [Test("SELECT AVG(x) FROM t", "CREATE TABLE t(x INT); INSERT INTO t VALUES (1),(''),(4);",
+              target_setup="CREATE TABLE t(x VARCHAR); INSERT INTO t VALUES ('1'),(''),('4');")],
+    ),
     Gate(
         "G-BARE-COLUMN",
         "SQLite fills a column that is neither grouped nor aggregated from an arbitrary row of each "

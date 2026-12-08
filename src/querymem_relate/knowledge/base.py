@@ -34,6 +34,7 @@ class Test:
     __test__ = False  # not a pytest test class
     sql: str
     setup: str = ""
+    target_setup: str | None = None  # the target's own schema and rows, instead of the converted setup
 
 
 @dataclass

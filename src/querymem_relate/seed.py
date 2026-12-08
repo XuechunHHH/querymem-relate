@@ -22,7 +22,7 @@ from querymem_relate.knowledge import PAIRS, Pair, Test
 def _diff(pair: Pair, test: Test, target_sql: str) -> DiffResult:
     order = convert(test.sql, pair, test.setup, rules=[]).order_keys
     try:
-        with engines.executors(pair.source, pair.target, test.setup) as (src, tgt):
+        with engines.executors(pair.source, pair.target, test.setup, target_setup=test.target_setup) as (src, tgt):
             return differential_check(src, tgt, test.sql, target_sql, order_keys=order, strict=pair.strict_types)
     except engines.SetupError as e:
         # Same mapping as `check`: setup that runs on the source but not the target is a target error.
@@ -39,7 +39,7 @@ def seed_pair(conn, pair: Pair, at: str) -> dict:
     # Every item must also be detected on its own tests, so a matcher that never fires can't be
     # trusted or confirmed.
     for trap in pair.traps:
-        convs = [convert(t.sql, pair, t.setup) for t in trap.tests]
+        convs = [convert(t.sql, pair, t.setup, target_setup=t.target_setup) for t in trap.tests]
         diffs = [_diff(pair, t, c.target_sql) for t, c in zip(trap.tests, convs, strict=True)]
         ok = all(d.verdict == MISMATCH for d in diffs) and all(trap.id in c.traps for c in convs)
         status = "confirmed" if ok else "unconfirmed"
@@ -92,7 +92,7 @@ def seed_pair(conn, pair: Pair, at: str) -> dict:
         report["rules"][rule.id] = status
 
     for gate in pair.gates:
-        convs = [convert(t.sql, pair, t.setup) for t in gate.tests]
+        convs = [convert(t.sql, pair, t.setup, target_setup=t.target_setup) for t in gate.tests]
         diffs = [_diff(pair, t, naive(t.sql, pair)) for t in gate.tests]
         ok = all(d.verdict == TARGET_ERROR for d in diffs) and all(gate.id in c.gates for c in convs)
         status = "confirmed" if ok else "unconfirmed"

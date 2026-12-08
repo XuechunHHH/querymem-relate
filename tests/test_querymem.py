@@ -1242,13 +1242,45 @@ def test_ties_under_order_by_are_not_a_mismatch():
     from querymem_relate.differential import only_ties
 
     sql = "SELECT g FROM t GROUP BY g ORDER BY COUNT(*) DESC LIMIT 1"
-    probe, width, keys = tie_probe(sql, "sqlite")
+    probe, width, keys, distinct = tie_probe(sql, "sqlite")
     assert "LIMIT" not in probe and width == 1 and keys == [1]
     full = [("a", 2), ("b", 2), ("c", 1)]  # a and b tie on the sort key
     assert only_ties(full, width, keys, [("b",)]) and not only_ties(full, width, keys, [("c",)])
     # without LIMIT, every group must be there, in key order
     assert only_ties(full, width, keys, [("b",), ("a",), ("c",)]) and not only_ties(full, width, keys, [("c",), ("a",), ("b",)])
-    assert tie_probe("SELECT DISTINCT g FROM t ORDER BY g", "sqlite") is None
+    assert tie_probe("SELECT g FROM t ORDER BY g OFFSET 1", "sqlite") is None
+    assert tie_probe("SELECT DISTINCT g FROM t ORDER BY h", "sqlite")[3] and not distinct
+
+
+def test_mixed_column_gate_reads_the_target_schema():
+    src, tgt = "CREATE TABLE t(x INT, s TEXT);", "CREATE TABLE t(x VARCHAR, s VARCHAR);"
+    assert "G-MIXED-COLUMN" in convert("SELECT AVG(x) FROM t", SQLITE, src, target_setup=tgt).gates
+    assert "G-MIXED-COLUMN" in convert("SELECT s FROM t WHERE x > 3", SQLITE, src, target_setup=tgt).gates
+    # read as text, or with no target schema, it is not flagged
+    assert "G-MIXED-COLUMN" not in convert("SELECT x FROM t WHERE x = ''", SQLITE, src, target_setup=tgt).gates
+    assert "G-MIXED-COLUMN" not in convert("SELECT AVG(x) FROM t", SQLITE, src).gates
+
+
+def test_nondeterministic_order_traps():
+    setup = "CREATE TABLE t(a TEXT, b INT);"
+    nested = "SELECT a FROM t WHERE a = (SELECT a FROM t GROUP BY a ORDER BY COUNT(*) LIMIT 1)"
+    assert "T-NESTED-LIMIT-TIES" in convert(nested, SQLITE, setup).traps
+    assert "T-NESTED-LIMIT-TIES" not in convert("SELECT a FROM t ORDER BY b LIMIT 1", SQLITE, setup).traps
+
+
+def test_tie_verdict_on_real_engines():
+    from querymem_relate.differential import DiffResult
+    from querymem_relate.workload import _ties
+
+    setup = "CREATE TABLE t(n TEXT, k INT); INSERT INTO t VALUES ('a',1),('b',1),('a',2),('c',3);"
+    with engines.executors("sqlite", "duckdb", setup) as (src, tgt):
+        # repeated output rows without DISTINCT are fine; a and b tie on k = 1
+        sql = "SELECT n FROM t ORDER BY k"
+        assert _ties(src, sql, SQLITE, DiffResult("MISMATCH", src(sql), [("b",), ("a",), ("a",), ("c",)]))
+        assert not _ties(src, sql, SQLITE, DiffResult("MISMATCH", src(sql), [("c",), ("a",), ("a",), ("b",)]))
+        # DISTINCT ordered by a key that 'a' has twice: no defined order, so no verdict
+        sql = "SELECT DISTINCT n FROM t ORDER BY k"
+        assert not _ties(src, sql, SQLITE, DiffResult("MISMATCH", src(sql), [("b",), ("a",), ("c",)]))
 
 
 def test_floats_one_ulp_apart_are_equal():

@@ -152,7 +152,10 @@ def _ties(src, sql: str, pair: Pair, result: DiffResult) -> bool:
         full = src(probe[0])
     except Exception:  # noqa: BLE001 - no probe, no tie verdict
         return False
-    return only_ties(full, probe[1], probe[2], result.target, pair.strict_types)
+    width = probe[1]
+    if probe[3] and len({tuple(r[:width]) for r in full}) != len(full):
+        return False  # DISTINCT, and an output row has more than one sort key: no defined order to check
+    return only_ties(full, width, probe[2], result.target, pair.strict_types)
 
 
 def run(workload: Path, pair: Pair, store: Path = graph.DEFAULT_STORE, *, record: bool = True) -> dict:
@@ -176,9 +179,10 @@ def run(workload: Path, pair: Pair, store: Path = graph.DEFAULT_STORE, *, record
     # One loaded session for the whole workload, with a budget sized for every query.
     budget = engines.CHECK_TIMEOUT_S * (2 * len(queries) + 1)
     target_setup = read_target_fixture(workload, pair.target)
+    target_ddl = ddl_only(target_setup, pair.target) if target_setup is not None else None
     with engines.executors(pair.source, pair.target, setup, check_timeout=budget, target_setup=target_setup) as (src, tgt):
         for q in queries:
-            conv = convert(q.sql, pair, ddl, rules=trusted, traps=learned)
+            conv = convert(q.sql, pair, ddl, rules=trusted, traps=learned, target_setup=target_ddl)
             # With a target fixture, the setup is not converted, so what its DDL matched does not apply.
             skip = set(conv.from_setup) if target_setup is not None else set()
             traps = [t for t in conv.traps if status.get(t) == "confirmed" and t not in skip]
