@@ -24,6 +24,7 @@ from narration import SCRIPTS  # noqa: E402
 V = HERE / "media" / "videos" / "presentation" / "1080p60"
 OUT = HERE / "media" / "presentation-full.mp4"
 COVER = HERE / "media" / "images" / "thumbnail" / "Thumbnail_ManimCE_v0.22.1.png"  # video/thumbnail.py
+CHAPTER = HERE / "media" / "images" / "presentation" / "ChapterTry_ManimCE_v0.22.1.png"  # "5 Try it yourself", transparent
 COVER_S = 1.0  # seconds of cover first, so the first frame of the video is the cover
 SPEED = 1.08  # the whole cut, picture and voice (pitch kept), so it fits the 2-minute limit
 
@@ -63,12 +64,13 @@ def main() -> None:
     voice += [(HERE / "audio" / "presentation" / f"{k}.wav", a_len + b_len + c[0]) for k, c in zip(end_keys, end_cues)]
     voice = [(w, at + lead) for w, at in voice]
 
-    args = ["ffmpeg", "-v", "error", "-y", "-loop", "1", "-framerate", "60", "-t", f"{lead:.3f}", "-i", str(COVER), "-i", str(main_mp4), "-ss", f"{rec['trim']:.3f}", "-t", f"{clip_len:.3f}", "-i", str(raw), "-i", str(end_mp4)]
+    args = ["ffmpeg", "-v", "error", "-y", "-loop", "1", "-framerate", "60", "-t", f"{lead:.3f}", "-i", str(COVER), "-i", str(main_mp4), "-ss", f"{rec['trim']:.3f}", "-t", f"{clip_len:.3f}", "-i", str(raw), "-i", str(end_mp4),
+            "-i", str(CHAPTER)]
     for wav, _ in voice:
         args += ["-i", str(wav)]
     norm = "fps=60,scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p"
-    fc = f"[0:v]{norm}[vc];[1:v]{norm}[v0];[2:v]{norm}[v1];[3:v]{norm}[v2];[vc][v0][v1][v2]concat=n=4:v=1:a=0[v];"
-    fc += "".join(f"[{i + 4}:a]aresample=48000,adelay={int(at * 1000)}:all=1[a{i}];" for i, (_, at) in enumerate(voice))
+    fc = f"[0:v]{norm}[vc];[1:v]{norm}[v0];[2:v]{norm}[r1];[4:v]format=rgba[ov];[r1][ov]overlay=0:0:format=auto,format=yuv420p[v1];[3:v]{norm}[v2];[vc][v0][v1][v2]concat=n=4:v=1:a=0[v];"
+    fc += "".join(f"[{i + 5}:a]aresample=48000,adelay={int(at * 1000)}:all=1[a{i}];" for i, (_, at) in enumerate(voice))
     fc += "".join(f"[a{i}]" for i in range(len(voice))) + f"amix=inputs={len(voice)}:normalize=0[mix];"
     fc = fc.replace("concat=n=4:v=1:a=0[v];", f"concat=n=4:v=1:a=0,setpts=PTS/{SPEED},fps=60[v];")
     fc += f"[mix]atempo={SPEED}[a]"
