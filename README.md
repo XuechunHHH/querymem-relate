@@ -6,7 +6,7 @@
 
 **[▶ 1:59 demo video](https://xuechunhhh.github.io/querymem-relate/)** · **[Playground: run your own query in the browser, nothing to install](https://xuechunhhh.github.io/querymem-relate/play.html)** · **[Full guide](docs/guide.md)**
 
-![A counterexample quarantines a trusted rule, the graph lights up the 3 reports it broke, and a verified replacement turns them green again](assets/quarantine.gif)
+![From the demo video: a rule's proof on both engines, the reports that used it, a counterexample that takes it out of use, one graph query that finds the 3 reports it broke, and a verified replacement that fixes them](assets/quarantine.gif)
 
 ## Use case
 

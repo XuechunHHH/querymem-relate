@@ -266,12 +266,11 @@ class Presentation(Chapters, Voiced):
             facts.move_to(file[0].get_center() + DOWN * 0.4)
             self.play(FadeOut(qmark), Create(file[0]), Write(file[1]), run_time=0.9)
             self.play(LaggedStart(*[FadeIn(f, shift=UP * 0.1) for f in facts], lag_ratio=0.3), run_time=1.6)
-        tag = label("inside querymem.rl", 18, TEAL, mono=True).to_corner(UP + LEFT, buff=0.35).shift(RIGHT * 3.6 + DOWN * 0.08)
 
         XP, XU, XQ = -4.7, 0.0, 4.7  # proof, rule, reports
         rule_c = card("rule", "LIKE  →  ILIKE", f":Rule {rule}", TEAL, 3.2).move_to(RIGHT * XU + UP * 0.4)
         with line("r2"):
-            self.play(Transform(VGroup(file, facts), tag), run_time=0.8)
+            self.play(FadeOut(file), FadeOut(facts), run_time=0.8)  # the section label says where we are
             self.play(FadeIn(rule_c, scale=0.9), run_time=0.8)
         ys = [1.9 - i * 1.25 for i in range(n_tests + 1)]
         proofs = [card("proof", "✓ SQLite   ✓ DuckDB", f":Test #{i + 1}, 2 :Run", BLUE_C, 3.1, small_body=True).move_to(RIGHT * XP + UP * ys[i]) for i in range(n_tests)]
