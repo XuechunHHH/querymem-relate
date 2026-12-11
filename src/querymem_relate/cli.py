@@ -367,15 +367,16 @@ def cmd_try(args) -> int:
 
 
 def cmd_mcp(args) -> int:
+    from querymem_relate import workload
+
+    # Before the import, so the refusal is the same with or without the mcp extra.
+    if args.write and Path(args.store).resolve() == (workload.PACKAGE_ROOT / graph.DEFAULT_STORE).resolve():
+        return _error("COMMITTED_STORE", "--write would change the committed store.",
+                      "Copy it and point the server at the copy: cp data/querymem.rl work.rl, then querymem --store work.rl mcp --write.")
     try:
         from querymem_relate import mcp_server
     except ImportError:
         return _error("MCP_UNAVAILABLE", "The MCP server needs the mcp extra.", "Run `uv sync --extra mcp`.")
-    from querymem_relate import workload
-
-    if args.write and Path(args.store).resolve() == (workload.PACKAGE_ROOT / graph.DEFAULT_STORE).resolve():
-        return _error("COMMITTED_STORE", "--write would change the committed store.",
-                      "Copy it and point the server at the copy: cp data/querymem.rl work.rl, then querymem --store work.rl mcp --write.")
     mcp_server.serve(args.store, args.write)
     return 0
 
