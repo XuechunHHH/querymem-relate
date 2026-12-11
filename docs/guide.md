@@ -10,7 +10,7 @@ The [README](../README.md) is the short version. This page has every detail: res
 
 **[For judges](#for-judges)** · **[Try your own query](#try-your-own-query)** · **[Use it from an agent](#use-it-from-a-coding-agent)**
 
-![A counterexample quarantines a trusted rule, the graph lights up the 3 reports it broke, and a verified replacement turns them green again](../assets/quarantine.gif)
+![From the demo video: a rule's proof on both engines, the reports that used it, a counterexample that takes it out of use, one graph query that finds the 3 reports it broke, and a verified replacement that fixes them](../assets/quarantine.gif)
 
 <sub>Rendered with [Manim](https://www.manim.community/) by `video/quarantine.py` from a real `querymem demo` run. The same run in a terminal: [assets/demo.svg](../assets/demo.svg).</sub>
 
@@ -182,7 +182,7 @@ The trap is `confirmed` only if the repro mismatches on two runs and the matcher
   - a live recording of "Break a rule" in the playground
 
   Every name and number in it comes from the repo. Captions are burned in, and there is an `.srt` file. The voice is a local [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) model (Apache-2.0).
-- **The animation at the top** of this README is `video/quarantine.py`, rendered from a real `querymem demo` run.
+- **The animation at the top** of the README is the "How it works" part of the demo, cut from `docs/media/querymem-demo.mp4` with ffmpeg.
 
 To render the demo, install cairo, pango, pkg-config, and ffmpeg (macOS: `brew install cairo pango pkgconf ffmpeg`), then run:
 
