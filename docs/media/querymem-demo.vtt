@@ -5,59 +5,59 @@ WEBVTT
 Every company runs on reports.
 
 2
-00:00:03.266 --> 00:00:06.999
+00:00:03.253 --> 00:00:06.986
 Behind every report is a database query, written in SQL.
 
 3
-00:00:07.231 --> 00:00:11.853
+00:00:07.204 --> 00:00:11.826
 Teams move them to faster databases, and AI agents rewrite them in minutes.
 
 4
-00:00:12.077 --> 00:00:16.382
+00:00:12.049 --> 00:00:16.356
 Here's the catch: the query still runs. No error. No warning. A different answer.
 
 5
-00:00:16.614 --> 00:00:22.362
+00:00:16.586 --> 00:00:22.334
 On a real test database, plain translation got 13 of 60 reports wrong. Silently.
 
 6
-00:00:22.594 --> 00:00:24.925
+00:00:22.558 --> 00:00:24.890
 So how do you trust an agent's rewrite?
 
 7
-00:00:25.156 --> 00:00:30.331
+00:00:25.120 --> 00:00:30.295
 Meet QueryMem: memory for coding agents, kept in one small Relate graph file.
 
 8
-00:00:30.563 --> 00:00:36.588
+00:00:30.521 --> 00:00:36.546
 QueryMem fixes each query with rules. Here's one: on DuckDB, write LIKE as ILIKE.
 
 9
-00:00:36.813 --> 00:00:43.529
+00:00:36.771 --> 00:00:43.488
 A rule isn't trusted because someone wrote it. It's tested on both databases, and the results are saved as proof.
 
 10
-00:00:43.760 --> 00:00:48.581
+00:00:43.716 --> 00:00:48.536
 Each report it converts records the rule it used. Four reports used this one.
 
 11
-00:00:48.806 --> 00:00:54.279
+00:00:48.762 --> 00:00:54.234
 Then a case the rule gets wrong: a capital E with an accent. The rule is taken out of use.
 
 12
-00:00:54.510 --> 00:01:01.285
+00:00:54.456 --> 00:01:01.232
 Which reports depended on it? Each points to its rule, so one graph query finds all four, in under a millisecond.
 
 13
-00:01:01.517 --> 00:01:04.440
+00:01:01.463 --> 00:01:04.386
 Each is checked again. Three now give wrong answers.
 
 14
-00:01:04.665 --> 00:01:10.571
+00:01:04.611 --> 00:01:10.518
 A replacement must pass every old test, and the new one. It does, and the three reports are right again.
 
 15
-00:01:10.792 --> 00:01:21.853
+00:01:10.738 --> 00:01:21.799
 On 6,626 held-out queries by other people, it fixes 1,976 of the 2,198 plain translation gets wrong.
 
 16

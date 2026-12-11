@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from manim import (  # noqa: E402
     BLACK, BLUE_C, DOWN, GREEN, GREY_B, GREY_D, LEFT, ORIGIN, RED, RIGHT, TEAL, UP, WHITE, YELLOW,
     Create, DashedLine, Dot, FadeIn, FadeOut, Group, ImageMobject, Indicate, LaggedStart, Line, ValueTracker, always_redraw,
-    RoundedRectangle, ShowPassingFlash, SurroundingRectangle, Text, Transform, VGroup, Write,
+    RoundedRectangle, Scene, ShowPassingFlash, SurroundingRectangle, Text, Transform, VGroup, Write,
 )
 from quarantine import DIFF, SAME, SANS, Voiced, box, label, mark  # noqa: E402
 
@@ -137,11 +137,43 @@ def relate_facts() -> dict:
     return {"ms": statistics.median(ms), "nodes": n0, "kb": round(graph.DEFAULT_STORE.stat().st_size / 1024)}
 
 
+CHAPTERS = {1: "The problem", 2: "Our solution", 3: "How it works", 4: "Results", 5: "Try it yourself"}
+
+
+def chapter_pill(n: int) -> VGroup:
+    """The section label in the top-left corner, so a reviewer always knows which part this is."""
+    t = Text(f"{n}   {CHAPTERS[n]}", font=SANS, font_size=26, color=TEAL, weight="BOLD")
+    box_ = RoundedRectangle(corner_radius=0.22, width=t.width + 0.6, height=t.height + 0.36, stroke_color=TEAL, stroke_width=1.5,
+                            fill_color="#0b0b0e", fill_opacity=0.9)
+    g = VGroup(box_, t.move_to(box_))
+    g.set_z_index(5)
+    return g.to_corner(UP + LEFT, buff=0.35)
+
+
+class Chapters:
+    """Mixin: show chapter n, replacing the previous label without taking any time."""
+
+    chap = None
+
+    def chapter(self, n: int) -> None:
+        if self.chap is not None:
+            self.remove(self.chap)
+        self.chap = chapter_pill(n)
+        self.add(self.chap)
+
+
+class ChapterTry(Scene):
+    """The label alone, transparent, laid over the playground recording by assemble.py."""
+
+    def construct(self):
+        self.add(chapter_pill(5))
+
+
 def big(text: str, size: int = 72, color=WHITE) -> Text:
     return Text(text, font=SANS, font_size=size, color=color, weight="BOLD")
 
 
-class Presentation(Voiced):
+class Presentation(Chapters, Voiced):
     SCRIPT = "presentation"
     MAIN_ONLY = False
 
@@ -159,6 +191,7 @@ class Presentation(Voiced):
         line = self.line
 
         # ---- Part 1: the problem, fast -----------------------------------------------------------
+        self.chapter(1)
         with line("h1"):
             head = big("Every company runs on reports.", 56).shift(UP * 1.2)
             self.play(FadeIn(head, shift=UP * 0.2), run_time=0.5)
@@ -224,6 +257,7 @@ class Presentation(Voiced):
         assert f"{words[len(affected)].capitalize()} reports" in text("presentation", "r4")
         assert words[len(broken)].capitalize() in text("presentation", "r7")
 
+        self.chapter(2)
         with line("r1"):
             file = VGroup(RoundedRectangle(corner_radius=0.15, width=4.0, height=3.6, color=TEAL, stroke_width=3),
                           label("querymem.rl", 30, TEAL, mono=True))
@@ -232,7 +266,7 @@ class Presentation(Voiced):
             facts.move_to(file[0].get_center() + DOWN * 0.4)
             self.play(FadeOut(qmark), Create(file[0]), Write(file[1]), run_time=0.9)
             self.play(LaggedStart(*[FadeIn(f, shift=UP * 0.1) for f in facts], lag_ratio=0.3), run_time=1.6)
-        tag = label("inside querymem.rl", 18, TEAL, mono=True).to_corner(UP + LEFT, buff=0.35)
+        tag = label("inside querymem.rl", 18, TEAL, mono=True).to_corner(UP + LEFT, buff=0.35).shift(RIGHT * 3.6 + DOWN * 0.08)
 
         XP, XU, XQ = -4.7, 0.0, 4.7  # proof, rule, reports
         rule_c = card("rule", "LIKE  →  ILIKE", f":Rule {rule}", TEAL, 3.2).move_to(RIGHT * XU + UP * 0.4)
@@ -243,6 +277,7 @@ class Presentation(Voiced):
         proofs = [card("proof", "✓ SQLite   ✓ DuckDB", f":Test #{i + 1}, 2 :Run", BLUE_C, 3.1, small_body=True).move_to(RIGHT * XP + UP * ys[i]) for i in range(n_tests)]
         p_arrows = [arrow(p_[0].get_right(), rule_c[0].get_left()) for p_ in proofs]
         proof_head = label("tested on both databases", 18, BLUE_C).next_to(VGroup(*proofs), UP, buff=0.25)
+        self.chapter(3)
         with line("r3"):
             self.play(LaggedStart(*[FadeIn(p_, shift=RIGHT * 0.3) for p_ in proofs], lag_ratio=0.4), FadeIn(proof_head), run_time=1.4)
             self.play(*[Create(a) for a in p_arrows], run_time=0.7)
@@ -288,6 +323,7 @@ class Presentation(Voiced):
             self.play(*[q_[0].animate.set_stroke(color=SAME) for q_ in reports],
                       *[Transform(q_[1], Text("✓ same rows", font=SANS, font_size=17, color=SAME).set_z_index(1).move_to(q_[1])) for q_ in reports], run_time=0.8)
         with line("t7"):
+            self.chapter(4)
             self.play(*[FadeOut(m) for m in list(self.mobjects) if m not in self.subtitle_mobs()], run_time=0.4)
             trackers, cols = [], []
             for i, (c, lbl) in enumerate(((SAME, "fixed"), (TEAL, "explained"), (WHITE, "broken"))):
@@ -325,7 +361,7 @@ class Presentation(Voiced):
 
     def subtitle_mobs(self) -> list:
         """The caption on screen, which a wipe of the scene keeps."""
-        return [self.subtitle]
+        return [self.subtitle] + ([self.chap] if self.chap is not None else [])
 
 
 class PresentationMain(Presentation):
@@ -334,13 +370,14 @@ class PresentationMain(Presentation):
     MAIN_ONLY = True
 
 
-class EndCard(Voiced):
+class EndCard(Chapters, Voiced):
     SCRIPT = "presentation"
     SRT = "presentation-end"
 
     def construct(self):
+        self.chapter(5)
         with self.line("p5"):
-            title = big("It isn't a mock-up.", 54).to_edge(UP, buff=0.7)
+            title = big("It isn't a mock-up.", 48).to_edge(UP, buff=0.75).shift(RIGHT * 0.9)
             self.play(FadeIn(title, shift=UP * 0.2), run_time=0.6)
             web = card("playground", "in your browser", "play.html", BLUE_C, 3.2).move_to(LEFT * 4.6 + UP * 0.95)
             cli = card("command line", "querymem audit", "uv run querymem", BLUE_C, 3.2).move_to(LEFT * 4.6 + DOWN * 0.65)
@@ -354,7 +391,7 @@ class EndCard(Voiced):
             check = label("✓  a test checks both give the same result", 26, SAME).next_to(VGroup(cli, same, rel_c), DOWN, buff=0.4)
             self.play(FadeIn(check, shift=UP * 0.15), run_time=0.6)
         with self.line("c2"):
-            self.play(*[FadeOut(m) for m in (title, web, cli, same, rel_c, a1, a2, a3, check)], run_time=0.4)
+            self.play(*[FadeOut(m) for m in (title, web, cli, same, rel_c, a1, a2, a3, check, self.chap)], run_time=0.4)
             end = VGroup(big("QueryMem on Relate", 64), label("Memory your agent can check.", 32, GREY_B),
                          label("xuechunhhh.github.io/querymem-relate", 24, TEAL, mono=True)).arrange(DOWN, buff=0.35).shift(UP * 0.4)
             self.play(FadeIn(end, shift=UP * 0.2), run_time=0.6)

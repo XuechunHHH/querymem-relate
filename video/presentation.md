@@ -3,6 +3,10 @@
 Three parts: a fast plain-language opening, one real report followed through the Relate graph (Manim, 3Blue1Brown style), and a live recording of the playground's Break a rule. Times are from `video/presentation-full.srt` (the cut plays at 1.08x); every number and name comes from the repo, and the render refuses to run if the narration disagrees with the reports. Build steps: README, The videos.
 
 
+## Section labels
+
+A label in the top-left corner names each part: 1 The problem, 2 Our solution, 3 How it works, 4 Results, 5 Try it yourself. It changes at each part without adding time; the playground recording gets the same label as an overlay.
+
 ## 0. Cover
 
 The first second is the YouTube cover (`video/thumbnail.py`), so the video's first frame is the cover.
